@@ -12,7 +12,7 @@ namespace Banking.Messaging.Outbox;
 /// <typeparam name="TContext">The module's context; its model must contain the outbox (<c>modelBuilder.AddOutbox()</c>).</typeparam>
 public sealed class OutboxRelay<TContext>(
     TContext db,
-    IOutboxPublisher publisher,
+    IOutboxPublisher<TContext> publisher,
     IOptions<OutboxRelayOptions> options,
     TimeProvider time)
     where TContext : DbContext

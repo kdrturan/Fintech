@@ -28,15 +28,18 @@ public static class MessagingModule
             .ValidateOnStart();
 
         services.AddSingleton<RabbitMqConnection>();
-        services.AddScoped<IOutboxPublisher, RabbitMqOutboxPublisher>();
 
         return services;
     }
 
-    /// <summary>Publishes a module's outbox. Each module that writes events calls this once for its context.</summary>
+    /// <summary>
+    /// Publishes a module's outbox. Each module that writes events calls this once for its context, and gets a relay
+    /// loop of its own and a publisher of its own, with its own broker channel.
+    /// </summary>
     public static IServiceCollection AddOutboxRelay<TContext>(this IServiceCollection services)
         where TContext : DbContext
     {
+        services.AddSingleton<IOutboxPublisher<TContext>, RabbitMqOutboxPublisher<TContext>>();
         services.AddScoped<OutboxRelay<TContext>>();
         services.AddHostedService<OutboxRelayService<TContext>>();
         return services;

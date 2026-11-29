@@ -29,7 +29,7 @@ internal sealed class OutboxRelayService<TContext>(
                 int published;
                 do
                 {
-                    // A scope per round: the relay holds a DbContext and a broker channel, and the service is a singleton.
+                    // A scope per round, so each round gets a fresh DbContext. The broker channel is the publisher's and outlives it.
                     await using var scope = scopes.CreateAsyncScope();
                     published = await scope.ServiceProvider.GetRequiredService<OutboxRelay<TContext>>().RunOnceAsync(stoppingToken);
                 }

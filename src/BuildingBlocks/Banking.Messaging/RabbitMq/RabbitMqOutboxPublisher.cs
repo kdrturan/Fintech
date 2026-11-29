@@ -1,16 +1,19 @@
 using System.Text;
 using Banking.Messaging.Outbox;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
 
 namespace Banking.Messaging.RabbitMq;
 
 /// <summary>
-/// Publishes with publisher confirms: <see cref="PublishAsync"/> returns only when the broker has stored the message.
-/// One channel per scope, so one per relay round; the scope disposes it.
+/// Publishes one relay's messages with publisher confirms: <see cref="PublishAsync"/> returns only when the broker has
+/// stored the message. One per relay for the life of the application, with one channel that stays open across rounds.
+/// The relay runs one round at a time, so the channel has a single user and needs no lock.
 /// </summary>
-internal sealed class RabbitMqOutboxPublisher(RabbitMqConnection connection, IOptions<RabbitMqOptions> options)
-    : IOutboxPublisher, IAsyncDisposable
+internal sealed class RabbitMqOutboxPublisher<TContext>(RabbitMqConnection connection, IOptions<RabbitMqOptions> options)
+    : IOutboxPublisher<TContext>, IAsyncDisposable
+    where TContext : DbContext
 {
     // Tracking on: the library waits for each message's confirmation and throws if the broker nacks or returns it.
     private static readonly CreateChannelOptions Confirmed = new(
@@ -23,7 +26,7 @@ internal sealed class RabbitMqOutboxPublisher(RabbitMqConnection connection, IOp
     {
         ArgumentNullException.ThrowIfNull(message);
 
-        var channel = _channel ??= await OpenAsync(cancellationToken);
+        var channel = await GetChannelAsync(cancellationToken);
         var properties = new BasicProperties
         {
             // Consumers recognise a message they have already handled by this id.
@@ -55,11 +58,39 @@ internal sealed class RabbitMqOutboxPublisher(RabbitMqConnection connection, IOp
         }
     }
 
-    private async Task<IChannel> OpenAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// The channel of earlier rounds while it is open. The broker closes a channel for good on a channel error (an
+    /// exchange that is gone, a declaration that does not match), and a lost connection takes its channels with it; the
+    /// next message then gets a new channel, which declares the topology again. A nack or a returned message leaves the
+    /// channel open and usable.
+    /// </summary>
+    private async Task<IChannel> GetChannelAsync(CancellationToken cancellationToken)
     {
-        var open = await connection.GetAsync(cancellationToken);
-        var channel = await open.CreateChannelAsync(Confirmed, cancellationToken);
-        await RabbitMqTopology.DeclareAsync(channel, options.Value.Exchange, cancellationToken);
+        if (_channel is { IsOpen: true } open)
+        {
+            return open;
+        }
+
+        if (_channel is not null)
+        {
+            await _channel.DisposeAsync();
+            _channel = null;
+        }
+
+        var opened = await connection.GetAsync(cancellationToken);
+        var channel = await opened.CreateChannelAsync(Confirmed, cancellationToken);
+        try
+        {
+            await RabbitMqTopology.DeclareAsync(channel, options.Value.Exchange, cancellationToken);
+        }
+        catch
+        {
+            // A declaration the broker refuses closes the new channel; do not keep it.
+            await channel.DisposeAsync();
+            throw;
+        }
+
+        _channel = channel;
         return channel;
     }
 }

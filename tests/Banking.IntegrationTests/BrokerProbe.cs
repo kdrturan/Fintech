@@ -13,12 +13,14 @@ public sealed class BrokerProbe : IAsyncDisposable
     private readonly IConnection _connection;
     private readonly IChannel _channel;
     private readonly string _queue;
+    private readonly bool _ownsQueue;
 
-    private BrokerProbe(IConnection connection, IChannel channel, string queue)
+    private BrokerProbe(IConnection connection, IChannel channel, string queue, bool ownsQueue)
     {
         _connection = connection;
         _channel = channel;
         _queue = queue;
+        _ownsQueue = ownsQueue;
     }
 
     /// <summary>Everything published to <paramref name="exchange"/> from now on, through a temporary queue bound to it.</summary>
@@ -27,7 +29,7 @@ public sealed class BrokerProbe : IAsyncDisposable
         var (connection, channel) = await OpenAsync(connectionString, exchange);
         var queue = await channel.QueueDeclareAsync(cancellationToken: TestContext.Current.CancellationToken);
         await channel.QueueBindAsync(queue.QueueName, exchange, routingKey: "#", cancellationToken: TestContext.Current.CancellationToken);
-        return new BrokerProbe(connection, channel, queue.QueueName);
+        return new BrokerProbe(connection, channel, queue.QueueName, ownsQueue: true);
     }
 
     /// <summary>
@@ -41,14 +43,23 @@ public sealed class BrokerProbe : IAsyncDisposable
             arguments: new Dictionary<string, object?> { ["x-max-length"] = 0, ["x-overflow"] = "reject-publish" },
             cancellationToken: TestContext.Current.CancellationToken);
         await channel.QueueBindAsync(queue.QueueName, exchange, routingKey: "#", cancellationToken: TestContext.Current.CancellationToken);
-        return new BrokerProbe(connection, channel, queue.QueueName);
+        return new BrokerProbe(connection, channel, queue.QueueName, ownsQueue: true);
     }
 
     /// <summary>What reached no queue and was kept by the alternate exchange.</summary>
     public static async Task<BrokerProbe> ReadUnroutedAsync(string connectionString, string exchange)
     {
         var (connection, channel) = await OpenAsync(connectionString, exchange);
-        return new BrokerProbe(connection, channel, RabbitMqTopology.UnroutedName(exchange));
+        return new BrokerProbe(connection, channel, RabbitMqTopology.UnroutedName(exchange), ownsQueue: false);
+    }
+
+    /// <summary>Deletes the exchange, as an operator could in the management UI; its bindings go with it.</summary>
+    public static async Task DeleteExchangeAsync(string connectionString, string exchange)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var connection = await new ConnectionFactory { Uri = new Uri(connectionString) }.CreateConnectionAsync(cancellation);
+        await using var channel = await connection.CreateChannelAsync(cancellationToken: cancellation);
+        await channel.ExchangeDeleteAsync(exchange, cancellationToken: cancellation);
     }
 
     /// <summary>Takes every message waiting in the queue, in the order the broker holds them.</summary>
@@ -65,6 +76,13 @@ public sealed class BrokerProbe : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        // The broker deletes a temporary queue when its connection closes, but on its own time: a publish right after
+        // the close can still reach it. Deleting it here returns only once it is gone, bindings and all.
+        if (_ownsQueue)
+        {
+            await _channel.QueueDeleteAsync(_queue, cancellationToken: TestContext.Current.CancellationToken);
+        }
+
         await _channel.DisposeAsync();
         await _connection.DisposeAsync();
     }

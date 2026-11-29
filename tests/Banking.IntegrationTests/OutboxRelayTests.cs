@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Exceptions;
 
 namespace Banking.IntegrationTests;
 
@@ -198,6 +199,28 @@ public sealed class OutboxRelayTests(BankingApiFactory api) : IClassFixture<Bank
         OnlyThese(await unrouted.DrainAsync(), [messageId]).ShouldHaveSingleItem();
     }
 
+    [Fact]
+    public async Task The_relay_keeps_its_channel_open_and_replaces_it_once_the_broker_closed_it()
+    {
+        // The first round opens the relay's channel and declares the exchange on it.
+        var first = (await CompleteTransfersAsync(1)).Single();
+        await RunRelayAsync(api);
+        (await OutboxRowsAsync([first])).ShouldHaveSingleItem().PublishedAt.ShouldNotBeNull();
+
+        // Someone deletes the exchange between two rounds. The channel is still open and is used again without declaring
+        // anything, so the next message goes to an exchange that is gone, and the broker closes the channel.
+        await BrokerProbe.DeleteExchangeAsync(api.RabbitMqConnectionString, api.Exchange);
+        var second = (await CompleteTransfersAsync(1)).Single();
+
+        var closed = await Should.ThrowAsync<AlreadyClosedException>(() => RunRelayAsync(api));
+        closed.Message.ShouldContain("NOT_FOUND - no exchange");
+        (await OutboxRowsAsync([second])).ShouldHaveSingleItem().PublishedAt.ShouldBeNull();
+
+        // The next round finds the channel closed, opens a new one and declares the exchange again.
+        await RunRelayAsync(api);
+        (await OutboxRowsAsync([second])).ShouldHaveSingleItem().PublishedAt.ShouldNotBeNull();
+    }
+
     [Theory]
     [InlineData("OutboxRelay:BatchSize", "0")]
     [InlineData("OutboxRelay:Interval", "00:00:00")]
@@ -225,16 +248,16 @@ public sealed class OutboxRelayTests(BankingApiFactory api) : IClassFixture<Bank
     }
 
     /// <summary>The same API and database, with the broker publisher wrapped in a test double.</summary>
-    private WebApplicationFactory<Program> WithPublisher(Func<IOutboxPublisher, IOutboxPublisher> wrap) =>
+    private WebApplicationFactory<Program> WithPublisher(Func<IOutboxPublisher<TransfersDbContext>, IOutboxPublisher<TransfersDbContext>> wrap) =>
         api.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
-            var original = services.Single(descriptor => descriptor.ServiceType == typeof(IOutboxPublisher));
+            var original = services.Single(descriptor => descriptor.ServiceType == typeof(IOutboxPublisher<TransfersDbContext>));
             var implementation = original.ImplementationType!;
             services.Remove(original);
             services.Add(new ServiceDescriptor(implementation, implementation, original.Lifetime));
             services.Add(new ServiceDescriptor(
-                typeof(IOutboxPublisher),
-                provider => wrap((IOutboxPublisher)provider.GetRequiredService(implementation)),
+                typeof(IOutboxPublisher<TransfersDbContext>),
+                provider => wrap((IOutboxPublisher<TransfersDbContext>)provider.GetRequiredService(implementation)),
                 original.Lifetime));
         }));
 
@@ -264,7 +287,7 @@ public sealed class OutboxRelayTests(BankingApiFactory api) : IClassFixture<Bank
         return [.. all.Where(row => transferIds.Contains(TransferIdOf(row)))];
     }
 
-    private sealed class CrashAfterPublishing(IOutboxPublisher inner) : IOutboxPublisher
+    private sealed class CrashAfterPublishing(IOutboxPublisher<TransfersDbContext> inner) : IOutboxPublisher<TransfersDbContext>
     {
         public async Task PublishAsync(OutboxMessage message, CancellationToken cancellationToken)
         {
@@ -273,7 +296,7 @@ public sealed class OutboxRelayTests(BankingApiFactory api) : IClassFixture<Bank
         }
     }
 
-    private sealed class FailOnSecond(IOutboxPublisher inner) : IOutboxPublisher
+    private sealed class FailOnSecond(IOutboxPublisher<TransfersDbContext> inner) : IOutboxPublisher<TransfersDbContext>
     {
         private int _calls;
 
