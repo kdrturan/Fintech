@@ -1,4 +1,5 @@
 using System.Reflection;
+using Banking.Messaging;
 using Banking.Modules.Transfers.Application;
 using Banking.Modules.Transfers.Application.Abstractions;
 using Banking.Modules.Transfers.Infrastructure.Persistence;
@@ -26,6 +27,9 @@ public static class TransfersModule
         services.Configure<TransferRecoveryOptions>(configuration.GetSection(TransferRecoveryOptions.SectionName));
         services.AddScoped<StuckTransferRecovery>();
         services.AddHostedService<TransferRecoveryService>();
+
+        // Publishes TransferCompleted and TransferFailed from transfers.outbox.
+        services.AddOutboxRelay<TransfersDbContext>();
 
         return services;
     }

@@ -22,5 +22,26 @@ services:
       timeout: 3s
       retries: 10
 
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    # The node name, and with it the data directory, comes from the host name: a fixed one keeps the data across
+    # re-created containers.
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-banking}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-banking}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      # Management UI: http://localhost:15672
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
 volumes:
   postgres-data:
+  rabbitmq-data:

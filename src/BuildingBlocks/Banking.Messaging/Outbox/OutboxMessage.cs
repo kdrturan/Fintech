@@ -5,7 +5,7 @@ namespace Banking.Messaging.Outbox;
 /// <summary>
 /// An integration event waiting to leave its module. It is written in the same transaction as the change it reports,
 /// so either both are stored or neither is: an event can be late, but never lost and never invented.
-/// A relay publishes it later and sets <see cref="PublishedAt"/>.
+/// The relay (<see cref="OutboxRelay{TContext}"/>) publishes it later and sets <see cref="PublishedAt"/>.
 /// </summary>
 public sealed class OutboxMessage
 {
@@ -30,7 +30,7 @@ public sealed class OutboxMessage
     /// <summary>Set by the database: the start of the transaction that stored the change.</summary>
     public DateTimeOffset OccurredAt { get; private set; }
 
-    /// <summary>Null until the relay has handed the message to the broker.</summary>
+    /// <summary>Null until the broker has confirmed the message.</summary>
     public DateTimeOffset? PublishedAt { get; private set; }
 
     /// <param name="type">The event's stable name. Never the CLR type name: that changes when code is renamed.</param>
@@ -43,4 +43,7 @@ public sealed class OutboxMessage
         // Version 7: ids grow with time, so the relay can take the oldest first by id alone.
         return new OutboxMessage(Guid.CreateVersion7(), type, JsonSerializer.Serialize(payload, JsonOptions));
     }
+
+    /// <summary>The broker has confirmed the message. Only the relay calls this; the first time stands.</summary>
+    public void MarkPublished(DateTimeOffset at) => PublishedAt ??= at;
 }

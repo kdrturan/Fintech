@@ -9,10 +9,11 @@ namespace Banking.IntegrationTests;
 
 /// <summary>
 /// The real API, in memory, on a database of its own. Used as a class fixture: one per test class.
-/// The recovery job's background loop is off; tests run a recovery round themselves when they need one.
+/// The background loops (recovery job, outbox relay) are off; tests run a round themselves when they need one.
+/// It publishes to a RabbitMQ exchange of its own, so classes do not see each other's messages.
 /// Every client it creates is signed in as the class's own customer, unless it asks to be anonymous.
 /// </summary>
-public sealed class BankingApiFactory(PostgresFixture postgres) : WebApplicationFactory<Program>, IAsyncLifetime
+public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture rabbitMq) : WebApplicationFactory<Program>, IAsyncLifetime
 {
     public const string Password = "Correct-Horse-9";
 
@@ -30,6 +31,11 @@ public sealed class BankingApiFactory(PostgresFixture postgres) : WebApplication
     private string? _tellerToken;
 
     public string ConnectionString { get; private set; } = string.Empty;
+
+    public string RabbitMqConnectionString => rabbitMq.ConnectionString;
+
+    /// <summary>The exchange this factory's API publishes to.</summary>
+    public string Exchange { get; } = $"test.{Guid.NewGuid():N}";
 
     /// <summary>The user every client of this factory is signed in as.</summary>
     public Guid CustomerId { get; private set; }
@@ -97,6 +103,9 @@ public sealed class BankingApiFactory(PostgresFixture postgres) : WebApplication
     {
         builder.UseSetting("ConnectionStrings:Banking", ConnectionString);
         builder.UseSetting("TransferRecovery:Enabled", "false");
+        builder.UseSetting("OutboxRelay:Enabled", "false");
+        builder.UseSetting("ConnectionStrings:RabbitMq", rabbitMq.ConnectionString);
+        builder.UseSetting("RabbitMq:Exchange", Exchange);
         builder.UseSetting("SeedTeller:Email", TellerEmail);
         builder.UseSetting("SeedTeller:Password", Password);
         using var rsa = RSA.Create(SigningKey);

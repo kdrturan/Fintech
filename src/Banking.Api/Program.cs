@@ -1,3 +1,4 @@
+using Banking.Messaging;
 using Banking.Modules.Identity.Infrastructure;
 using Banking.Modules.Identity.Presentation;
 using Banking.Modules.Ledger.Infrastructure;
@@ -42,6 +43,9 @@ builder.Services.AddMediatR(options =>
 
 var connectionString = builder.Configuration.GetConnectionString("Banking")
     ?? throw new InvalidOperationException("Connection string 'Banking' is not configured.");
+
+// The broker connection and the outbox relay settings. Each module that publishes events registers its own relay.
+builder.Services.AddMessaging(builder.Configuration);
 
 // Stores Idempotency-Key requests for every module's [Idempotent] endpoints, in its own schema.
 builder.Services.AddIdempotency(connectionString);
