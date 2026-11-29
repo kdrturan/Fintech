@@ -1,3 +1,4 @@
+using System.Text;
 using Banking.Messaging.RabbitMq;
 using RabbitMQ.Client;
 
@@ -51,6 +52,45 @@ public sealed class BrokerProbe : IAsyncDisposable
     {
         var (connection, channel) = await OpenAsync(connectionString, exchange);
         return new BrokerProbe(connection, channel, RabbitMqTopology.UnroutedName(exchange), ownsQueue: false);
+    }
+
+    /// <summary>Any queue, read without taking it over: it stays when the probe is gone.</summary>
+    public static async Task<BrokerProbe> ReadQueueAsync(string connectionString, string exchange, string queue)
+    {
+        var (connection, channel) = await OpenAsync(connectionString, exchange);
+        return new BrokerProbe(connection, channel, queue, ownsQueue: false);
+    }
+
+    /// <summary>
+    /// Publishes a message as another module's relay would, with confirms, so it is in its queues when this returns.
+    /// Tests use it for what the outbox never writes: the same message twice, a broken payload, a message without an id.
+    /// </summary>
+    public static async Task PublishAsync(string connectionString, string exchange, string routingKey, string body, string? messageId)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var connection = await new ConnectionFactory { Uri = new Uri(connectionString) }.CreateConnectionAsync(cancellation);
+        await using var channel = await connection.CreateChannelAsync(
+            new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true),
+            cancellation);
+        await RabbitMqTopology.DeclareAsync(channel, exchange, cancellation);
+
+        var properties = new BasicProperties { MessageId = messageId, Type = routingKey, ContentType = "application/json", Persistent = true };
+        await channel.BasicPublishAsync(exchange, routingKey, mandatory: true, properties, Encoding.UTF8.GetBytes(body), cancellation);
+    }
+
+    /// <summary>Empties queues left with messages by an earlier test of the class.</summary>
+    public static async Task PurgeAsync(string connectionString, string exchange, params string[] queues)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var (connection, channel) = await OpenAsync(connectionString, exchange);
+        await using (connection)
+        await using (channel)
+        {
+            foreach (var queue in queues)
+            {
+                await channel.QueuePurgeAsync(queue, cancellation);
+            }
+        }
     }
 
     /// <summary>Deletes the exchange, as an operator could in the management UI; its bindings go with it.</summary>

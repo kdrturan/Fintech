@@ -1,6 +1,7 @@
 using System.Text;
 using Banking.Messaging.Outbox;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
 
@@ -11,7 +12,9 @@ namespace Banking.Messaging.RabbitMq;
 /// stored the message. One per relay for the life of the application, with one channel that stays open across rounds.
 /// The relay runs one round at a time, so the channel has a single user and needs no lock.
 /// </summary>
-internal sealed class RabbitMqOutboxPublisher<TContext>(RabbitMqConnection connection, IOptions<RabbitMqOptions> options)
+internal sealed class RabbitMqOutboxPublisher<TContext>(
+    [FromKeyedServices(RabbitMqConnection.Publishing)] RabbitMqConnection connection,
+    IOptions<RabbitMqOptions> options)
     : IOutboxPublisher<TContext>, IAsyncDisposable
     where TContext : DbContext
 {

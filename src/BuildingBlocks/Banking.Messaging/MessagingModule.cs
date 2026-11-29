@@ -1,15 +1,17 @@
+using Banking.Messaging.Inbox;
 using Banking.Messaging.Outbox;
 using Banking.Messaging.RabbitMq;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Banking.Messaging;
 
 public static class MessagingModule
 {
     /// <summary>
-    /// The broker connection and the relay settings, once for the whole application. Settings are checked when the
+    /// The broker connections and the relay and consumer settings, once for the whole application. Settings are checked when the
     /// application starts, not here, so tools that build the host without running it (<c>dotnet ef</c>) work without them.
     /// </summary>
     public static IServiceCollection AddMessaging(this IServiceCollection services, IConfiguration configuration)
@@ -27,7 +29,17 @@ public static class MessagingModule
             .Validate(rabbit => !string.IsNullOrWhiteSpace(rabbit.Exchange), "RabbitMq:Exchange must be set.")
             .ValidateOnStart();
 
-        services.AddSingleton<RabbitMqConnection>();
+        services.AddOptions<MessageConsumerOptions>()
+            .Bind(configuration.GetSection(MessageConsumerOptions.SectionName))
+            .Validate(consumers => consumers.Prefetch is > 0 and <= MessageConsumerOptions.MaxPrefetch, $"MessageConsumers:Prefetch must be between 1 and {MessageConsumerOptions.MaxPrefetch}.")
+            .Validate(consumers => consumers.RetryInterval > TimeSpan.Zero, "MessageConsumers:RetryInterval must be positive.")
+            .Validate(consumers => consumers.RetryDelay >= TimeSpan.Zero && consumers.RetryDelay <= TimeSpan.FromMinutes(1), "MessageConsumers:RetryDelay must be between 0 and 1 minute.")
+            .ValidateOnStart();
+
+        services.AddKeyedSingleton(RabbitMqConnection.Publishing, (provider, _) =>
+            new RabbitMqConnection(provider.GetRequiredService<IOptions<RabbitMqOptions>>(), RabbitMqConnection.Publishing));
+        services.AddKeyedSingleton(RabbitMqConnection.Consuming, (provider, _) =>
+            new RabbitMqConnection(provider.GetRequiredService<IOptions<RabbitMqOptions>>(), RabbitMqConnection.Consuming));
 
         return services;
     }
@@ -42,6 +54,38 @@ public static class MessagingModule
         services.AddSingleton<IOutboxPublisher<TContext>, RabbitMqOutboxPublisher<TContext>>();
         services.AddScoped<OutboxRelay<TContext>>();
         services.AddHostedService<OutboxRelayService<TContext>>();
+        return services;
+    }
+
+    /// <summary>
+    /// Gives a module a consumer: a queue on the events exchange bound to <paramref name="bindings"/>, its dead letter
+    /// queue, a subscription for the lifetime of the application, and <typeparamref name="THandler"/> to handle each
+    /// message once, with the context's inbox (<c>modelBuilder.AddInbox()</c>). One consumer per context.
+    /// </summary>
+    /// <param name="services">The application's services.</param>
+    /// <param name="name">Names the queues and the inbox rows: lower case letters, digits and underscores.</param>
+    /// <param name="bindings">Routing key patterns, such as <c>transfers.#</c>.</param>
+    public static IServiceCollection AddMessageConsumer<TContext, THandler>(this IServiceCollection services, string name, params string[] bindings)
+        where TContext : DbContext
+        where THandler : class, IMessageHandler<TContext>
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(bindings);
+        if (!name.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_') || name is "unrouted" or "dead")
+        {
+            throw new ArgumentException($"'{name}' is not a consumer name: use lower case letters, digits and underscores.", nameof(name));
+        }
+
+        if (bindings.Length == 0)
+        {
+            throw new ArgumentException("A consumer needs at least one binding.", nameof(bindings));
+        }
+
+        services.AddSingleton(new ConsumerSettings<TContext>(name, bindings));
+        services.AddScoped<IMessageHandler<TContext>, THandler>();
+        services.AddScoped<InboxProcessor<TContext>>();
+        services.AddSingleton<RabbitMqConsumer<TContext>>();
+        services.AddHostedService<MessageConsumerService<TContext>>();
         return services;
     }
 

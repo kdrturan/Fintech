@@ -225,7 +225,10 @@ public sealed class OutboxRelayTests(BankingApiFactory api) : IClassFixture<Bank
     [InlineData("OutboxRelay:BatchSize", "0")]
     [InlineData("OutboxRelay:Interval", "00:00:00")]
     [InlineData("ConnectionStrings:RabbitMq", "localhost:5672")]
-    public void Wrong_relay_settings_stop_the_application_from_starting(string key, string value)
+    [InlineData("MessageConsumers:Prefetch", "0")]
+    [InlineData("MessageConsumers:RetryInterval", "00:00:00")]
+    [InlineData("MessageConsumers:RetryDelay", "00:02:00")]
+    public void Wrong_messaging_settings_stop_the_application_from_starting(string key, string value)
     {
         using var misconfigured = api.WithWebHostBuilder(builder => builder.UseSetting(key, value));
 
