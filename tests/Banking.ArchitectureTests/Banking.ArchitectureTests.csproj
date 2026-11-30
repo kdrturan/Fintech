@@ -14,6 +14,10 @@
     <ProjectReference Include="..\..\src\Modules\Ledger\Banking.Modules.Ledger.Domain\Banking.Modules.Ledger.Domain.csproj" />
     <ProjectReference Include="..\..\src\Modules\Ledger\Banking.Modules.Ledger.Infrastructure\Banking.Modules.Ledger.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Modules\Ledger\Banking.Modules.Ledger.Presentation\Banking.Modules.Ledger.Presentation.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Notifications\Banking.Modules.Notifications.Application\Banking.Modules.Notifications.Application.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Notifications\Banking.Modules.Notifications.Domain\Banking.Modules.Notifications.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Notifications\Banking.Modules.Notifications.Infrastructure\Banking.Modules.Notifications.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Notifications\Banking.Modules.Notifications.Presentation\Banking.Modules.Notifications.Presentation.csproj" />
     <ProjectReference Include="..\..\src\Modules\Transfers\Banking.Modules.Transfers.Application\Banking.Modules.Transfers.Application.csproj" />
     <ProjectReference Include="..\..\src\Modules\Transfers\Banking.Modules.Transfers.Contracts\Banking.Modules.Transfers.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Modules\Transfers\Banking.Modules.Transfers.Domain\Banking.Modules.Transfers.Domain.csproj" />

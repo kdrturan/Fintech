@@ -3,6 +3,8 @@ using Banking.Modules.Identity.Infrastructure;
 using Banking.Modules.Identity.Presentation;
 using Banking.Modules.Ledger.Infrastructure;
 using Banking.Modules.Ledger.Presentation;
+using Banking.Modules.Notifications.Infrastructure;
+using Banking.Modules.Notifications.Presentation;
 using Banking.Modules.Transfers.Infrastructure;
 using Banking.Modules.Transfers.Presentation;
 using Banking.Web.Authentication;
@@ -29,6 +31,7 @@ builder.Services.AddJwtAuthentication(builder.Configuration);
 builder.Services.AddControllers()
     .AddApplicationPart(typeof(AuthController).Assembly)
     .AddApplicationPart(typeof(AccountsController).Assembly)
+    .AddApplicationPart(typeof(NotificationsController).Assembly)
     .AddApplicationPart(typeof(TransfersController).Assembly);
 
 builder.Services.AddMediatR(options =>
@@ -38,6 +41,7 @@ builder.Services.AddMediatR(options =>
     options.RegisterServicesFromAssemblies(
         IdentityModule.ApplicationAssembly,
         LedgerModule.ApplicationAssembly,
+        NotificationsModule.ApplicationAssembly,
         TransfersModule.ApplicationAssembly);
 });
 
@@ -52,6 +56,7 @@ builder.Services.AddIdempotency(connectionString);
 builder.Services.AddIdentityModule(connectionString, builder.Configuration);
 builder.Services.AddLedgerModule(connectionString);
 builder.Services.AddTransfersModule(connectionString, builder.Configuration);
+builder.Services.AddNotificationsModule(connectionString);
 
 var app = builder.Build();
 

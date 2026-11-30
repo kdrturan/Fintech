@@ -1,5 +1,6 @@
 using Banking.Modules.Identity.Infrastructure;
 using Banking.Modules.Ledger.Infrastructure;
+using Banking.Modules.Notifications.Infrastructure;
 using Banking.Modules.Transfers.Infrastructure;
 using Banking.Web.Idempotency;
 using Microsoft.Extensions.Configuration;
@@ -39,6 +40,7 @@ public sealed class PostgresFixture : IAsyncLifetime
             .AddIdentityModule(template, new ConfigurationBuilder().Build())
             .AddLedgerModule(template)
             .AddTransfersModule(template, new ConfigurationBuilder().Build())
+            .AddNotificationsModule(template)
             .BuildServiceProvider();
 
         await using (services)
@@ -47,6 +49,7 @@ public sealed class PostgresFixture : IAsyncLifetime
             await services.MigrateIdentityDatabaseAsync(CancellationToken.None);
             await services.MigrateLedgerDatabaseAsync(CancellationToken.None);
             await services.MigrateTransfersDatabaseAsync(CancellationToken.None);
+            await services.MigrateNotificationsDatabaseAsync(CancellationToken.None);
         }
 
         // PostgreSQL refuses to copy a database that has open connections, and the pool keeps them open.
