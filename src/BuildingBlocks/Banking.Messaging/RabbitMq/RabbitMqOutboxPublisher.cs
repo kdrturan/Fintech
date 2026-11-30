@@ -40,6 +40,7 @@ internal sealed class RabbitMqOutboxPublisher<TContext>(
             // Written to disk by the broker, so a broker restart does not lose it.
             Persistent = true,
             Timestamp = new AmqpTimestamp(message.OccurredAt.ToUnixTimeSeconds()),
+            Headers = new Dictionary<string, object?> { [RabbitMqTopology.OccurredAtHeader] = message.OccurredAt.ToUnixTimeMilliseconds() },
         };
 
         // Mandatory: a message that reaches no queue is returned as an error instead of vanishing. The alternate exchange

@@ -1,4 +1,5 @@
 using Banking.Messaging;
+using Banking.Modules.Audit.Infrastructure;
 using Banking.Modules.Identity.Infrastructure;
 using Banking.Modules.Identity.Presentation;
 using Banking.Modules.Ledger.Infrastructure;
@@ -57,6 +58,7 @@ builder.Services.AddIdentityModule(connectionString, builder.Configuration);
 builder.Services.AddLedgerModule(connectionString);
 builder.Services.AddTransfersModule(connectionString, builder.Configuration);
 builder.Services.AddNotificationsModule(connectionString);
+builder.Services.AddAuditModule(connectionString);
 
 var app = builder.Build();
 

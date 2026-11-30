@@ -17,6 +17,12 @@ public static class RabbitMqTopology
     public const int MaxDeliveries = 5;
 
     /// <summary>
+    /// The message header that says when the event happened, in Unix milliseconds. The AMQP timestamp property only holds
+    /// whole seconds, too coarse for an audit trail.
+    /// </summary>
+    public const string OccurredAtHeader = "occurred_at";
+
+    /// <summary>
     /// Where a message goes that no queue is bound for. Without it the broker would drop the message silently, and a
     /// message the outbox counts as published would be gone.
     /// </summary>

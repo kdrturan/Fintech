@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="..\..\src\BuildingBlocks\Banking.SharedKernel\Banking.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Audit\Banking.Modules.Audit.Domain\Banking.Modules.Audit.Domain.csproj" />
     <ProjectReference Include="..\..\src\Modules\Identity\Banking.Modules.Identity.Domain\Banking.Modules.Identity.Domain.csproj" />
     <ProjectReference Include="..\..\src\Modules\Ledger\Banking.Modules.Ledger.Domain\Banking.Modules.Ledger.Domain.csproj" />
     <ProjectReference Include="..\..\src\Modules\Notifications\Banking.Modules.Notifications.Domain\Banking.Modules.Notifications.Domain.csproj" />

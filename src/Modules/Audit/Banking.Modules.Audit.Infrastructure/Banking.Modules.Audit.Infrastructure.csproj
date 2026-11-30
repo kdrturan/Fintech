@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup Label="Data">
+    <PackageReference Include="EFCore.NamingConventions" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+  </ItemGroup>
+
+  <!-- Other modules' contracts only: Audit learns everything from their events and calls none of them. See docs/adr/0003. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Banking.Modules.Audit.Domain\Banking.Modules.Audit.Domain.csproj" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\Banking.Messaging\Banking.Messaging.csproj" />
+    <ProjectReference Include="..\..\Identity\Banking.Modules.Identity.Contracts\Banking.Modules.Identity.Contracts.csproj" />
+    <ProjectReference Include="..\..\Ledger\Banking.Modules.Ledger.Contracts\Banking.Modules.Ledger.Contracts.csproj" />
+    <ProjectReference Include="..\..\Transfers\Banking.Modules.Transfers.Contracts\Banking.Modules.Transfers.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

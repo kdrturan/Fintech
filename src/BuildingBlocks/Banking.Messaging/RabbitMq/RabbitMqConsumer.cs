@@ -100,7 +100,7 @@ public sealed class RabbitMqConsumer<TContext>(
             return;
         }
 
-        var message = new IncomingMessage(id, properties.Type ?? string.Empty, Encoding.UTF8.GetString(body.Span));
+        var message = new IncomingMessage(id, properties.Type ?? string.Empty, Encoding.UTF8.GetString(body.Span), OccurredAt(properties));
         try
         {
             bool handled;
@@ -147,6 +147,12 @@ public sealed class RabbitMqConsumer<TContext>(
         properties.Headers?.TryGetValue("x-delivery-count", out var count) == true && count is not null
             ? Convert.ToInt64(count, CultureInfo.InvariantCulture)
             : 0;
+
+    /// <summary>When the event happened, as its outbox recorded it; null if the publisher did not say.</summary>
+    private static DateTimeOffset? OccurredAt(IReadOnlyBasicProperties properties) =>
+        properties.Headers?.TryGetValue(RabbitMqTopology.OccurredAtHeader, out var value) == true && value is long milliseconds
+            ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds)
+            : null;
 
     /// <summary>The channel of earlier deliveries while it is open, as for the publisher; a new one declares the queues again.</summary>
     private async Task<IChannel> GetChannelAsync(CancellationToken cancellationToken)
