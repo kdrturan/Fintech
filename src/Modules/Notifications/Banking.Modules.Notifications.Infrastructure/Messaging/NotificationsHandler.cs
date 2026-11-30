@@ -65,7 +65,7 @@ internal sealed class NotificationsHandler(NotificationsDbContext db, INotificat
 
     private static Notification FromFailure(Guid messageId, TransferFailed failed) =>
         Notification.TransferFailed(messageId, failed.RequestedBy, failed.Amount, failed.Currency, failed.Reason);
-    
+
     private static Notification FromRevoked(Guid messageId, SessionRevokedForReuse revoked) =>
         Notification.SessionRevoked(messageId, revoked.UserId);
 }
