@@ -1,4 +1,5 @@
 using System.Reflection;
+using Banking.Messaging;
 using Banking.Modules.Ledger.Application;
 using Banking.Modules.Ledger.Application.Abstractions;
 using Banking.Modules.Ledger.Contracts;
@@ -24,6 +25,9 @@ public static class LedgerModule
         services.AddScoped<IAccountEntryReader, AccountEntryReader>();
         services.AddScoped<ILedgerPoster, LedgerPoster>();
         services.AddScoped<ILedgerApi, LedgerApi>();
+
+        // Publishes AccountOpened, AccountCredited, AccountDebited and CashDeposited from ledger.outbox.
+        services.AddOutboxRelay<LedgerDbContext>();
 
         return services;
     }

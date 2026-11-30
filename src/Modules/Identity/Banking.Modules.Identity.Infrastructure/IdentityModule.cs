@@ -1,4 +1,5 @@
 using System.Reflection;
+using Banking.Messaging;
 using Banking.Modules.Identity.Application;
 using Banking.Modules.Identity.Application.Abstractions;
 using Banking.Modules.Identity.Infrastructure.Persistence;
@@ -50,6 +51,9 @@ public static class IdentityModule
         services.AddSingleton<IAccessTokenIssuer, JwtAccessTokenIssuer>();
         services.AddScoped<IUserAccounts, UserAccounts>();
         services.AddScoped<ISessions, SessionStore>();
+
+        // Publishes UserRegistered, SignedIn, SignInFailed and SessionRevokedForReuse from identity.outbox.
+        services.AddOutboxRelay<IdentityModuleDbContext>();
 
         return services;
     }

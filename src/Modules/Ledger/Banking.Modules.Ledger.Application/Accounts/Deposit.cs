@@ -9,7 +9,11 @@ namespace Banking.Modules.Ledger.Application.Accounts;
 /// Cash paid in for a customer, for example at a branch. It stands in for the money that later phases
 /// will receive from outside the bank (EFT, card top-ups), so that transfers have something to move.
 /// </summary>
-public sealed record DepositCommand(Guid AccountId, decimal Amount, string Currency) : IRequest<Result<AccountResponse>>;
+/// <param name="AccountId">The customer account the cash is paid into.</param>
+/// <param name="Amount">Must be positive.</param>
+/// <param name="Currency">ISO 4217 code; must be the account's currency.</param>
+/// <param name="TellerId">The teller paying the cash in, from the access token: the deposit records who did it.</param>
+public sealed record DepositCommand(Guid AccountId, decimal Amount, string Currency, Guid TellerId) : IRequest<Result<AccountResponse>>;
 
 public sealed class DepositHandler(IAccountRepository accounts, ILedgerPoster poster) : IRequestHandler<DepositCommand, Result<AccountResponse>>
 {
@@ -35,13 +39,7 @@ public sealed class DepositHandler(IAccountRepository accounts, ILedgerPoster po
             return LedgerErrors.AccountNotFound(accountId);
         }
 
-        // Debit the bank's cash (an asset grows), credit the customer (the bank owes more).
-        var entry = JournalEntry.Create(
-            Guid.CreateVersion7(),
-            [
-                new Posting(BankAccounts.Cash(money.Value.Currency), Direction.Debit, money.Value),
-                new Posting(accountId, Direction.Credit, money.Value),
-            ]);
+        var entry = JournalEntry.CashDeposit(Guid.CreateVersion7(), accountId, money.Value, request.TellerId);
 
         var posted = await poster.PostAsync(entry, cancellationToken);
         if (posted.IsFailure)

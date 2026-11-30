@@ -8,6 +8,7 @@
   
   <ItemGroup>
     <ProjectReference Include="..\Banking.Modules.Ledger.Application\Banking.Modules.Ledger.Application.csproj" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\Banking.Messaging\Banking.Messaging.csproj" />
   </ItemGroup>
   
 </Project>

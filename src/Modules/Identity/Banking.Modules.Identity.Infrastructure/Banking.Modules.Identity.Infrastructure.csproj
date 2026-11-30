@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Banking.Modules.Identity.Application\Banking.Modules.Identity.Application.csproj" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\Banking.Messaging\Banking.Messaging.csproj" />
   </ItemGroup>
 
 </Project>

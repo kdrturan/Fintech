@@ -9,6 +9,8 @@ namespace Banking.Modules.Identity.Domain;
 /// </summary>
 public sealed class Session
 {
+    private readonly List<ISessionEvent> _events = [];
+
     private Session(SessionId id, Guid userId, DateTimeOffset startedAt)
     {
         Id = id;
@@ -24,7 +26,18 @@ public sealed class Session
 
     public DateTimeOffset? RevokedAt { get; private set; }
 
-    public static Session Start(Guid userId, DateTimeOffset now) => new(SessionId.New(), userId, now);
+    /// <summary>What happened to this session and was not yet handed to the other modules. Not stored with the session.</summary>
+    public IReadOnlyList<ISessionEvent> Events => _events;
+
+    public static Session Start(Guid userId, DateTimeOffset now)
+    {
+        var session = new Session(SessionId.New(), userId, now);
+        session._events.Add(new SessionStartedEvent());
+        return session;
+    }
+
+    /// <summary>Persistence calls this once the events are stored in the outbox.</summary>
+    public void ClearEvents() => _events.Clear();
 
     /// <summary>
     /// Uses up a token of this session. A token that was already used means two parties hold it, the customer and a
@@ -45,9 +58,11 @@ public sealed class Session
             return IdentityErrors.InvalidRefreshToken;
         }
 
+        // Only an open session gets here, so a session is revoked for reuse, and says so, once.
         if (token.UsedAt is not null)
         {
             Revoke(now);
+            _events.Add(new SessionRevokedForReuseEvent());
             return IdentityErrors.InvalidRefreshToken;
         }
 

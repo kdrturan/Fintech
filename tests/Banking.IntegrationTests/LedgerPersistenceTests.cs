@@ -52,6 +52,10 @@ public sealed class LedgerPersistenceTests(BankingApiFactory api) : IClassFixtur
         await using (var scope = api.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<LedgerDbContext>();
+
+            // The context announces the postings on customer accounts, so it must know every account the entry touches.
+            // The poster always has them, locked; this test, which bypasses the poster, loads the bank's cash itself.
+            await db.Accounts.SingleAsync(account => account.Id == BankAccounts.Cash(Currency.TRY), cancellationToken);
             db.Accounts.Add(customer);
             db.JournalEntries.Add(entry);
             await db.SaveChangesAsync(cancellationToken);

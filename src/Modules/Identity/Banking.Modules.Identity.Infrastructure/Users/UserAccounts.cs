@@ -1,3 +1,4 @@
+using Banking.Messaging.Outbox;
 using Banking.Modules.Identity.Application.Abstractions;
 using Banking.Modules.Identity.Contracts;
 using Banking.Modules.Identity.Domain;
@@ -42,6 +43,7 @@ internal sealed class UserAccounts(UserManager<User> users, IdentityModuleDbCont
             throw new InvalidOperationException($"Could not give user {user.Id} the {IdentityRoles.Customer} role: {Describe(role)}");
         }
 
+        await AnnounceAsync(UserRegistered.EventType, new UserRegistered(user.Id), cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return user.Id;
     }
@@ -51,19 +53,27 @@ internal sealed class UserAccounts(UserManager<User> users, IdentityModuleDbCont
         var user = await users.FindByEmailAsync(email);
         if (user is null)
         {
+            // Not announced: there is no user, only an address someone typed (see SignInFailed).
             return IdentityErrors.InvalidCredentials;
         }
 
         // Checked before the password: while locked out, even the right password is refused.
         if (await users.IsLockedOutAsync(user))
         {
+            await AnnounceAsync(SignInFailed.EventType, new SignInFailed(user.Id, IdentityErrors.LockedOut.Code), cancellationToken);
             return IdentityErrors.LockedOut;
         }
 
         if (!await users.CheckPasswordAsync(user, password))
         {
+            // The failed attempt (and the lockout it may cause) and its message are stored together or not at all.
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             await users.AccessFailedAsync(user);
-            return await users.IsLockedOutAsync(user) ? IdentityErrors.LockedOut : IdentityErrors.InvalidCredentials;
+            var refused = await users.IsLockedOutAsync(user) ? IdentityErrors.LockedOut : IdentityErrors.InvalidCredentials;
+
+            await AnnounceAsync(SignInFailed.EventType, new SignInFailed(user.Id, refused.Code), cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return refused;
         }
 
         await users.ResetAccessFailedCountAsync(user);
@@ -81,6 +91,17 @@ internal sealed class UserAccounts(UserManager<User> users, IdentityModuleDbCont
 
         var roles = await users.GetRolesAsync(user);
         return new UserProfile(user.Id, user.Email!, [.. roles]);
+    }
+
+    /// <summary>
+    /// Adds the message and saves it. Inside a transaction it is stored with the change before it; on its own it is a
+    /// save of its own, all or nothing.
+    /// </summary>
+    private async Task AnnounceAsync<TEvent>(string type, TEvent payload, CancellationToken cancellationToken)
+        where TEvent : notnull
+    {
+        db.Outbox.Add(OutboxMessage.Create(type, payload));
+        await db.SaveChangesAsync(cancellationToken);
     }
 
     private static Error ToError(IdentityResult result)

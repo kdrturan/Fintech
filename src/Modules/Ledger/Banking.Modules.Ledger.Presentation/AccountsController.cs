@@ -80,7 +80,7 @@ public sealed class AccountsController(ISender sender) : ControllerBase
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var result = await sender.Send(new DepositCommand(id, request.Amount!.Value, request.Currency), cancellationToken);
+        var result = await sender.Send(new DepositCommand(id, request.Amount!.Value, request.Currency, User.GetUserId()), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : this.Problem(result.Error!);
     }
 }

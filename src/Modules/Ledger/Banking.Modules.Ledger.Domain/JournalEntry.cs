@@ -10,6 +10,8 @@ public sealed class JournalEntry
 {
     private readonly List<Posting> _postings;
 
+    private readonly List<IJournalEntryEvent> _events = [];
+
     private JournalEntry(JournalEntryId id, Guid idempotencyKey, List<Posting> postings)
     {
         Id = id;
@@ -32,6 +34,12 @@ public sealed class JournalEntry
     public IReadOnlyList<Posting> Postings => _postings.AsReadOnly();
 
     public Currency Currency => Postings[0].Amount.Currency;
+
+    /// <summary>What this entry recorded for the other modules and not yet handed over. Not stored with the entry.</summary>
+    public IReadOnlyList<IJournalEntryEvent> Events => _events;
+
+    /// <summary>Persistence calls this once the events are stored in the outbox.</summary>
+    public void ClearEvents() => _events.Clear();
 
     /// <summary>
     /// Creates a balanced entry. Entries are built by our own code, never directly from user input,
@@ -70,6 +78,30 @@ public sealed class JournalEntry
         }
 
         return new JournalEntry(JournalEntryId.New(), idempotencyKey, [.. postings]);
+    }
+
+    /// <summary>
+    /// Cash a teller took at the counter for a customer: the bank's cash grows (a debit to an asset) and so does what it
+    /// owes the customer (a credit to a liability). The entry records who paid the money in.
+    /// </summary>
+    public static JournalEntry CashDeposit(Guid idempotencyKey, AccountId accountId, Money amount, Guid tellerId)
+    {
+        ArgumentNullException.ThrowIfNull(amount);
+
+        if (tellerId == Guid.Empty)
+        {
+            throw new ArgumentException("A cash deposit needs the teller who paid it in.", nameof(tellerId));
+        }
+
+        var entry = Create(
+            idempotencyKey,
+            [
+                new Posting(BankAccounts.Cash(amount.Currency), Direction.Debit, amount),
+                new Posting(accountId, Direction.Credit, amount),
+            ]);
+
+        entry._events.Add(new CashDepositedEvent(accountId, amount, tellerId));
+        return entry;
     }
 
     /// <summary>Creates the entry that cancels this one: the same postings with opposite directions.</summary>

@@ -25,6 +25,7 @@ internal sealed class JournalEntryConfiguration : IEntityTypeConfiguration<Journ
         builder.Property<DateTimeOffset>("CreatedAt").HasDefaultValueSql("now()");
 
         builder.Ignore(entry => entry.Currency);
+        builder.Ignore(entry => entry.Events);
 
         // A posting has no identity in the domain; in the database each line gets a surrogate key.
         builder.HasMany(entry => entry.Postings)

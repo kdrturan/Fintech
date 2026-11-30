@@ -1,3 +1,4 @@
+using Banking.Messaging.Outbox;
 using Banking.Modules.Identity.Contracts;
 using Banking.Modules.Identity.Domain;
 using Microsoft.AspNetCore.Identity;
@@ -26,6 +27,45 @@ public sealed class IdentityModuleDbContext(DbContextOptions<IdentityModuleDbCon
     public DbSet<Session> Sessions => Set<Session>();
 
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+
+    public DbSet<OutboxMessage> Outbox => Set<OutboxMessage>();
+
+    /// <summary>
+    /// Saves the changes and, in the same transaction, an outbox row for every event the sessions recorded. ASP.NET Core
+    /// Identity saves through here too. What happens to a user (registering, a refused sign-in) has no aggregate of ours
+    /// to record it, so <c>UserAccounts</c> adds those messages itself, in the same transaction as the change.
+    /// </summary>
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        var (sessions, messages) = WriteEventsToOutbox();
+        try
+        {
+            var saved = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+            ForgetEvents(sessions);
+            return saved;
+        }
+        catch
+        {
+            TakeBack(messages);
+            throw;
+        }
+    }
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        var (sessions, messages) = WriteEventsToOutbox();
+        try
+        {
+            var saved = base.SaveChanges(acceptAllChangesOnSuccess);
+            ForgetEvents(sessions);
+            return saved;
+        }
+        catch
+        {
+            TakeBack(messages);
+            throw;
+        }
+    }
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -59,5 +99,25 @@ public sealed class IdentityModuleDbContext(DbContextOptions<IdentityModuleDbCon
 
         // Last, so that constraint names are built from the renamed tables.
         builder.ApplyConfigurationsFromAssembly(typeof(IdentityModuleDbContext).Assembly);
+        builder.AddOutbox();
     }
+
+    private (List<Session> Sessions, List<OutboxMessage> Messages) WriteEventsToOutbox()
+    {
+        var sessions = ChangeTracker.Entries<Session>()
+            .Select(entry => entry.Entity)
+            .Where(session => session.Events.Count > 0)
+            .ToList();
+
+        var messages = sessions.SelectMany(IdentityOutbox.MessagesFor).ToList();
+        Outbox.AddRange(messages);
+        return (sessions, messages);
+    }
+
+    /// <summary>Only after the save: if it fails, the events are still there and the next save writes them.</summary>
+    private static void ForgetEvents(List<Session> sessions) => sessions.ForEach(session => session.ClearEvents());
+
+    /// <summary>A failed save must not leave its messages in the change tracker for the next save to publish.</summary>
+    private void TakeBack(List<OutboxMessage> messages) =>
+        messages.ForEach(message => Entry(message).State = EntityState.Detached);
 }
