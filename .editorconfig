@@ -403,6 +403,10 @@ dotnet_diagnostic.CA1309.severity = error
 dotnet_diagnostic.CA1310.severity = error
 dotnet_diagnostic.CA1311.severity = error
 
+# Log message templates are constants: a value goes into a property, where the masking of personal data can reach it
+# (Banking.Web.Logging.SensitiveDataMasking), never into the template text, where it cannot.
+dotnet_diagnostic.CA2254.severity = error
+
 # File-scoped namespaces (IDE0161) are enforced at build time.
 dotnet_diagnostic.IDE0161.severity = warning
 

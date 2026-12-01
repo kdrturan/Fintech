@@ -37,6 +37,12 @@
     <PackageVersion Include="Testcontainers.RabbitMq" Version="4.15.0" />
   </ItemGroup>
 
+  <ItemGroup Label="Logging">
+    <!-- Serilog.AspNetCore's major version follows .NET's: 11.x would bring the .NET 11 Microsoft.Extensions packages. -->
+    <PackageVersion Include="Serilog.AspNetCore" Version="10.0.0" />
+    <PackageVersion Include="Serilog.Sinks.OpenTelemetry" Version="4.3.0" />
+  </ItemGroup>
+
   <ItemGroup Label="Messaging">
     <PackageVersion Include="RabbitMQ.Client" Version="7.3.0" />
   </ItemGroup>

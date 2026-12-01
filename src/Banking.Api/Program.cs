@@ -12,10 +12,14 @@ using Banking.Web.Authentication;
 using Banking.Web.Errors;
 using Banking.Web.Health;
 using Banking.Web.Idempotency;
+using Banking.Web.Logging;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
+
+// Serilog under ILogger: personal data masked, JSON or readable console, OTLP when an endpoint is configured.
+builder.Services.AddBankingLogging();
 
 // One clock for the whole application; tests can replace it.
 builder.Services.AddSingleton(TimeProvider.System);
@@ -67,6 +71,8 @@ builder.Services.AddAuditModule(connectionString, builder.Configuration);
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
+// First: one log event per request, timing everything after it.
+app.UseBankingRequestLogging();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 
@@ -84,6 +90,7 @@ if (!app.Environment.IsDevelopment())
 
 // Who is calling (the token), then whether they may (the endpoint's policy). The order matters.
 app.UseAuthentication();
+app.UseUserLogContext();
 app.UseAuthorization();
 
 // Load balancers and orchestrators ask without a token: /health and /health/live, /health/ready.

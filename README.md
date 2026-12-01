@@ -70,7 +70,7 @@ src/
   Banking.Api/                    host and composition root
   BuildingBlocks/
     Banking.SharedKernel/         Money, Currency, Result, Error
-    Banking.Web/                  problem details, JWT validation, Idempotency-Key filter and store
+    Banking.Web/                  problem details, JWT validation, Idempotency-Key filter and store, health checks, logging
     Banking.Messaging/            outbox and relay, inbox and consumers, RabbitMQ topology
   Modules/
     Identity/                     Domain / Application / Infrastructure / Contracts / Presentation
@@ -93,7 +93,7 @@ Prerequisites: .NET SDK 10.0.203 or later (any 10.0 feature band, see `global.js
 
 ```bash
 dotnet tool restore                 # dotnet-ef, pinned in .config/dotnet-tools.json
-docker compose up -d                # local PostgreSQL 18 on 5432, RabbitMQ 4 on 5672 (management UI on 15672)
+docker compose up -d                # local PostgreSQL 18 on 5432, RabbitMQ 4 on 5672 (management UI on 15672), Aspire Dashboard on 18888
 dotnet build Banking.slnx
 dotnet test --solution Banking.slnx # integration tests start their own PostgreSQL and RabbitMQ containers
 ```
@@ -121,7 +121,11 @@ dotnet user-secrets set "SeedTeller:Password" "<12+ characters: upper, lower, di
 dotnet run --project src/Banking.Api
 ```
 
-The API listens on `http://localhost:5104`. Liveness: `GET /health` or `/health/live` (no dependencies). Readiness: `GET /health/ready` (503 without PostgreSQL; `Degraded` but still 200 without RabbitMQ, since requests do not need it). The OpenAPI document is served at `/openapi/v1.json` in Development. `src/Banking.Api/Banking.Api.http` contains ready-to-send requests: register, sign in, then paste the access token into `@token`.
+The API listens on `http://localhost:5104`. Liveness: `GET /health` or `/health/live` (no dependencies). Readiness: `GET /health/ready` (503 without PostgreSQL; `Degraded` but still 200 without RabbitMQ, since requests do not need it).
+
+Logs go to the console (readable lines in Development, one JSON object per line elsewhere) and, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, over OTLP as well. `dotnet run` sets it to the Aspire Dashboard of `docker compose` (`launchSettings.json`): open `http://localhost:18888` and look under Structured logs. Each request is one event with its route, status, duration, user id and trace id; e-mail addresses are masked and secrets removed before any log leaves the process. Levels are set under `Serilog:MinimumLevel` in `appsettings.json`.
+
+The OpenAPI document is served at `/openapi/v1.json` in Development. `src/Banking.Api/Banking.Api.http` contains ready-to-send requests: register, sign in, then paste the access token into `@token`.
 
 ## API
 

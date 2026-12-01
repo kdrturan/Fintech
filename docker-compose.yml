@@ -42,6 +42,18 @@ services:
       timeout: 5s
       retries: 10
 
+  # Logs now, traces and metrics later: whatever the API sends over OTLP. UI: http://localhost:18888
+  # Development only: it keeps the telemetry in memory, and the UI is open without signing in, so it listens on this
+  # machine alone.
+  aspire-dashboard:
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:13.6
+    environment:
+      ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-18888}:18888"
+      # OTLP over gRPC: the API's OTEL_EXPORTER_OTLP_ENDPOINT (launchSettings.json) points here.
+      - "127.0.0.1:${OTLP_GRPC_PORT:-4317}:18889"
+
 volumes:
   postgres-data:
   rabbitmq-data:

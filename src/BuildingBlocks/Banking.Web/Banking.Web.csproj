@@ -15,6 +15,11 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
   </ItemGroup>
 
+  <ItemGroup Label="Logging">
+    <PackageReference Include="Serilog.AspNetCore" />
+    <PackageReference Include="Serilog.Sinks.OpenTelemetry" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="../Banking.SharedKernel/Banking.SharedKernel.csproj" />
   </ItemGroup>
