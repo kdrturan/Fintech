@@ -26,6 +26,12 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
     /// </summary>
     public static RSAParameters SigningKey { get; } = CreateKey();
 
+    /// <summary>
+    /// The audit chain's key in tests, fixed for the run like <see cref="SigningKey"/>. Made inside ConfigureWebHost, every
+    /// host derived with WithWebHostBuilder would get a key of its own, and the records it wrote would read as altered.
+    /// </summary>
+    public static string AuditChainKey { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
     private string? _accessToken;
 
     private string? _tellerToken;
@@ -112,7 +118,7 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
         builder.UseSetting("SeedTeller:Password", Password);
         using var rsa = RSA.Create(SigningKey);
         builder.UseSetting("Jwt:SigningKey", Convert.ToBase64String(rsa.ExportPkcs8PrivateKey()));
-        builder.UseSetting("AuditChain:Key", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+        builder.UseSetting("AuditChain:Key", AuditChainKey);
     }
 
     private static RSAParameters CreateKey()
