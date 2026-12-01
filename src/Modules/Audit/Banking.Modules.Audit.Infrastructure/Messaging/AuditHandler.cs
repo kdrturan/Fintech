@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Banking.Messaging.Inbox;
 using Banking.Modules.Audit.Domain;
+using Banking.Modules.Audit.Infrastructure.Chain;
 using Banking.Modules.Audit.Infrastructure.Persistence;
 using Banking.Modules.Identity.Contracts;
 using Banking.Modules.Ledger.Contracts;
@@ -13,16 +14,16 @@ namespace Banking.Modules.Audit.Infrastructure.Messaging;
 /// was written: an event it has no mapping for is still recorded, with its type, time and JSON, only without who did it.
 /// A new module's events are audited from the first one, before anyone remembers to tell Audit about them.
 /// </summary>
-internal sealed class AuditHandler(AuditDbContext db) : IMessageHandler<AuditDbContext>
+internal sealed class AuditHandler(AuditLog log) : IMessageHandler<AuditDbContext>
 {
     /// <summary>Every routing key on the exchange.</summary>
     public static readonly string[] Listens = ["#"];
 
-    public Task HandleAsync(IncomingMessage message, CancellationToken cancellationToken)
+    public async Task HandleAsync(IncomingMessage message, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(message);
 
-        // The payload goes into a jsonb column. Text that is not JSON would fail there on every try; say so at once.
+        // The payload goes into a json column. Text that is not JSON would fail there on every try; say so at once.
         RejectIfNotJson(message);
 
         AuditRecord record;
@@ -36,8 +37,8 @@ internal sealed class AuditHandler(AuditDbContext db) : IMessageHandler<AuditDbC
             throw new UnreadableMessageException($"Message {message.Id} ({message.Type}) cannot be audited: {exception.Message}", exception);
         }
 
-        db.Records.Add(record);
-        return Task.CompletedTask;
+        // The inbox processor's transaction is open: the record is linked and saved in it, with the inbox row.
+        await log.AppendAsync(record, cancellationToken);
     }
 
     private static AuditRecord Record(IncomingMessage message) => message.Type switch

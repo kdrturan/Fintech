@@ -1,8 +1,12 @@
 using Banking.Messaging;
+using Banking.Modules.Audit.Domain;
+using Banking.Modules.Audit.Infrastructure.Chain;
 using Banking.Modules.Audit.Infrastructure.Messaging;
 using Banking.Modules.Audit.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Banking.Modules.Audit.Infrastructure;
 
@@ -12,11 +16,23 @@ public static class AuditModule
     /// <summary>The consumer's name: its queues are <c>{exchange}.audit</c> and <c>{exchange}.audit.dead</c>.</summary>
     public const string ConsumerName = "audit";
 
-    public static IServiceCollection AddAuditModule(this IServiceCollection services, string connectionString)
+    public static IServiceCollection AddAuditModule(this IServiceCollection services, string connectionString, IConfiguration configuration)
     {
         services.AddDbContext<AuditDbContext>(options => options
             .UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", AuditDbContext.Schema))
             .UseSnakeCaseNamingConvention());
+
+        // Without the key no record can be linked: better to refuse to start than to find out at the first event.
+        services.AddOptions<AuditChainOptions>()
+            .Bind(configuration.GetSection(AuditChainOptions.SectionName))
+            .Validate(options => options.KeyBytes() is not null, "AuditChain:Key must be base64 of at least 32 bytes.")
+            .ValidateOnStart();
+        services.AddSingleton(provider => new AuditChain(provider.GetRequiredService<IOptions<AuditChainOptions>>().Value.KeyBytes()!));
+        services.AddScoped<AuditLog>();
+
+        services.Configure<AuditVerificationOptions>(configuration.GetSection(AuditVerificationOptions.SectionName));
+        services.AddScoped<AuditChainVerifier>();
+        services.AddHostedService<AuditVerificationService>();
 
         // Every event of every module, including ones no module publishes yet.
         services.AddMessageConsumer<AuditDbContext, AuditHandler>(ConsumerName, AuditHandler.Listens);

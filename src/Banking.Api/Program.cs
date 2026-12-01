@@ -58,7 +58,7 @@ builder.Services.AddIdentityModule(connectionString, builder.Configuration);
 builder.Services.AddLedgerModule(connectionString);
 builder.Services.AddTransfersModule(connectionString, builder.Configuration);
 builder.Services.AddNotificationsModule(connectionString);
-builder.Services.AddAuditModule(connectionString);
+builder.Services.AddAuditModule(connectionString, builder.Configuration);
 
 var app = builder.Build();
 

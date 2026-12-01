@@ -3,7 +3,8 @@ namespace Banking.Modules.Audit.Domain;
 /// <summary>
 /// One thing that happened in the bank, as an auditor asks about it: what happened, when, who did it, whose it was, and
 /// the event itself. A record is written once and never changed or removed: the class has nothing that changes it, and
-/// the database refuses UPDATE, DELETE and TRUNCATE on its table (migration InitialAudit).
+/// the database refuses UPDATE, DELETE and TRUNCATE on its table (migration InitialAudit). Whoever gets past that still
+/// cannot hide it: every record is linked to the one before it by a keyed hash (<see cref="AuditChain"/>).
 /// </summary>
 public sealed class AuditRecord
 {
@@ -43,8 +44,17 @@ public sealed class AuditRecord
     /// <summary>What it happened to, such as <c>account:0193…</c> (<see cref="AuditSubject"/>).</summary>
     public string? Subject { get; }
 
-    /// <summary>The event's JSON, as it was published. The other fields are only an index into it.</summary>
+    /// <summary>The event's JSON, byte for byte as it was published. The other fields are only an index into it.</summary>
     public string Payload { get; }
+
+    /// <summary>
+    /// The <see cref="Hash"/> of the record before it, or <see cref="AuditChain.Genesis"/> for the first one. Null for a
+    /// record written before the chain existed (4.6).
+    /// </summary>
+    public byte[]? PreviousHash { get; private set; }
+
+    /// <summary>The record's link in the chain: a keyed hash of <see cref="PreviousHash"/> and of everything above.</summary>
+    public byte[]? Hash { get; private set; }
 
     /// <param name="messageId">The event's message id.</param>
     /// <param name="eventType">The type it was published under.</param>
@@ -75,6 +85,13 @@ public sealed class AuditRecord
         RejectEmpty(userId, nameof(userId));
 
         return new AuditRecord(messageId, eventType, occurredAt, actorId, userId, subject, payload);
+    }
+
+    /// <summary>Only <see cref="AuditChain.Append"/> calls this, once.</summary>
+    internal void Link(byte[] previousHash, byte[] hash)
+    {
+        PreviousHash = previousHash;
+        Hash = hash;
     }
 
     private static void RejectEmpty(Guid? id, string name)

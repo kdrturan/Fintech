@@ -81,13 +81,16 @@ dotnet ef database update --project src/BuildingBlocks/Banking.Web --startup-pro
 dotnet ef database update --project src/Modules/Identity/Banking.Modules.Identity.Infrastructure --startup-project src/Banking.Api --context IdentityModuleDbContext
 dotnet ef database update --project src/Modules/Ledger/Banking.Modules.Ledger.Infrastructure --startup-project src/Banking.Api --context LedgerDbContext
 dotnet ef database update --project src/Modules/Transfers/Banking.Modules.Transfers.Infrastructure --startup-project src/Banking.Api --context TransfersDbContext
+dotnet ef database update --project src/Modules/Notifications/Banking.Modules.Notifications.Infrastructure --startup-project src/Banking.Api --context NotificationsDbContext
+dotnet ef database update --project src/Modules/Audit/Banking.Modules.Audit.Infrastructure --startup-project src/Banking.Api --context AuditDbContext
 ```
 
-Two secrets never go into the repository: a MediatR license key (free Community license, [ADR 0015](docs/adr/0015-use-mediatr.md)) and the RSA key that signs access tokens. The API refuses to start without the signing key. Generate one in PowerShell and store both with user-secrets. `SeedTeller` is optional: the API creates that teller when it starts, and without one nobody can pay cash in.
+Three secrets never go into the repository: a MediatR license key (free Community license, [ADR 0015](docs/adr/0015-use-mediatr.md)), the RSA key that signs access tokens, and the key of the audit hash chain. The API refuses to start without the two keys. Generate them in PowerShell and store all three with user-secrets. `SeedTeller` is optional: the API creates that teller when it starts, and without one nobody can pay cash in.
 
 ```powershell
 $rsa = [System.Security.Cryptography.RSA]::Create(2048)
 dotnet user-secrets set "Jwt:SigningKey" ([Convert]::ToBase64String($rsa.ExportPkcs8PrivateKey())) --project src/Banking.Api
+dotnet user-secrets set "AuditChain:Key" ([Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))) --project src/Banking.Api
 dotnet user-secrets set "MediatR:LicenseKey" "<your key>" --project src/Banking.Api
 dotnet user-secrets set "SeedTeller:Email" "teller@example.com" --project src/Banking.Api
 dotnet user-secrets set "SeedTeller:Password" "<12+ characters: upper, lower, digit and symbol>" --project src/Banking.Api

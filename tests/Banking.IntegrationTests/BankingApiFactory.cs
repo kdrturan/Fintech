@@ -9,7 +9,7 @@ namespace Banking.IntegrationTests;
 
 /// <summary>
 /// The real API, in memory, on a database of its own. Used as a class fixture: one per test class.
-/// The background loops (recovery job, outbox relay, consumer subscriptions) are off; tests run a round themselves when they need one.
+/// The background loops (recovery job, outbox relay, consumer subscriptions, audit verification) are off; tests run a round themselves when they need one.
 /// It publishes to a RabbitMQ exchange of its own, so classes do not see each other's messages.
 /// Every client it creates is signed in as the class's own customer, unless it asks to be anonymous.
 /// </summary>
@@ -103,6 +103,7 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
     {
         builder.UseSetting("ConnectionStrings:Banking", ConnectionString);
         builder.UseSetting("TransferRecovery:Enabled", "false");
+        builder.UseSetting("AuditVerification:Enabled", "false");
         builder.UseSetting("OutboxRelay:Enabled", "false");
         builder.UseSetting("MessageConsumers:Enabled", "false");
         builder.UseSetting("ConnectionStrings:RabbitMq", rabbitMq.ConnectionString);
@@ -111,6 +112,7 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
         builder.UseSetting("SeedTeller:Password", Password);
         using var rsa = RSA.Create(SigningKey);
         builder.UseSetting("Jwt:SigningKey", Convert.ToBase64String(rsa.ExportPkcs8PrivateKey()));
+        builder.UseSetting("AuditChain:Key", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
     }
 
     private static RSAParameters CreateKey()

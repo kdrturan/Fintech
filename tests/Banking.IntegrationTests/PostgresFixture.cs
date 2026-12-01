@@ -42,7 +42,7 @@ public sealed class PostgresFixture : IAsyncLifetime
             .AddLedgerModule(template)
             .AddTransfersModule(template, new ConfigurationBuilder().Build())
             .AddNotificationsModule(template)
-            .AddAuditModule(template)
+            .AddAuditModule(template, new ConfigurationBuilder().Build())
             .BuildServiceProvider();
 
         await using (services)

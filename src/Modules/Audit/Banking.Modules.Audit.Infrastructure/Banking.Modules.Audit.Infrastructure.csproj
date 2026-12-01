@@ -6,6 +6,11 @@
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
   </ItemGroup>
 
+  <ItemGroup Label="Hosting">
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+  </ItemGroup>
+
   <!-- Other modules' contracts only: Audit learns everything from their events and calls none of them. See docs/adr/0003. -->
   <ItemGroup>
     <ProjectReference Include="..\Banking.Modules.Audit.Domain\Banking.Modules.Audit.Domain.csproj" />
