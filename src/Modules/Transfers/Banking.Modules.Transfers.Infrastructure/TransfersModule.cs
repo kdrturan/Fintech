@@ -24,7 +24,12 @@ public static class TransfersModule
 
         services.AddScoped<ITransferRepository, TransferRepository>();
 
-        services.Configure<TransferRecoveryOptions>(configuration.GetSection(TransferRecoveryOptions.SectionName));
+        services.AddOptions<TransferRecoveryOptions>()
+            .Bind(configuration.GetSection(TransferRecoveryOptions.SectionName))
+            .Validate(recovery => recovery.Interval > TimeSpan.Zero, "TransferRecovery:Interval must be positive.")
+            .Validate(recovery => recovery.StuckAfter > TimeSpan.Zero, "TransferRecovery:StuckAfter must be positive.")
+            .Validate(recovery => recovery.BatchSize is > 0 and <= TransferRecoveryOptions.MaxBatchSize, $"TransferRecovery:BatchSize must be between 1 and {TransferRecoveryOptions.MaxBatchSize}.")
+            .ValidateOnStart();
         services.AddScoped<StuckTransferRecovery>();
         services.AddHostedService<TransferRecoveryService>();
 

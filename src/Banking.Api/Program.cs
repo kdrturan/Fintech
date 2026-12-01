@@ -9,6 +9,8 @@ using Banking.Modules.Notifications.Presentation;
 using Banking.Modules.Transfers.Infrastructure;
 using Banking.Modules.Transfers.Presentation;
 using Banking.Web.Authentication;
+using Banking.Web.Errors;
+using Banking.Web.Health;
 using Banking.Web.Idempotency;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -18,12 +20,11 @@ var builder = WebApplication.CreateBuilder(args);
 // One clock for the whole application; tests can replace it.
 builder.Services.AddSingleton(TimeProvider.System);
 
-builder.Services.AddHealthChecks();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 
 // Unexpected exceptions become a 500 problem response without internal details.
-builder.Services.AddProblemDetails();
+builder.Services.AddBankingProblemDetails();
 
 // Bearer tokens issued by the Identity module. Every endpoint requires one unless it is [AllowAnonymous].
 builder.Services.AddJwtAuthentication(builder.Configuration);
@@ -51,6 +52,9 @@ var connectionString = builder.Configuration.GetConnectionString("Banking")
 
 // The broker connection and the outbox relay settings. Each module that publishes events registers its own relay.
 builder.Services.AddMessaging(builder.Configuration);
+
+// Liveness without dependencies, readiness with the database (and the broker, as degraded only).
+builder.Services.AddBankingHealthChecks(connectionString);
 
 // Stores Idempotency-Key requests for every module's [Idempotent] endpoints, in its own schema.
 builder.Services.AddIdempotency(connectionString);
@@ -82,8 +86,8 @@ if (!app.Environment.IsDevelopment())
 app.UseAuthentication();
 app.UseAuthorization();
 
-// Load balancers check liveness without a token.
-app.MapHealthChecks("/health").AllowAnonymous();
+// Load balancers and orchestrators ask without a token: /health and /health/live, /health/ready.
+app.MapBankingHealthChecks();
 
 app.MapControllers();
 

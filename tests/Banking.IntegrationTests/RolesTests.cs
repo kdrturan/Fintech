@@ -24,6 +24,7 @@ public sealed class RolesTests(BankingApiFactory api) : IClassFixture<BankingApi
 
         response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         response.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
+        (await BankingClient.ErrorCodeAsync(response)).ShouldBe("auth.forbidden");
         (await _client.BalanceAsync(account.Id)).ShouldBe(0m);
     }
 

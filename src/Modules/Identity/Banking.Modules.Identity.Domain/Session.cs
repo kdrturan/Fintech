@@ -36,6 +36,12 @@ public sealed class Session
         return session;
     }
 
+    /// <summary>
+    /// When the session ends however often it is refreshed: a phone left signed in stays signed in for a while, not for
+    /// ever. Measured from the sign-in, so refreshing does not push it back.
+    /// </summary>
+    public DateTimeOffset EndsAt(TimeSpan sessionLifetime) => StartedAt + sessionLifetime;
+
     /// <summary>Persistence calls this once the events are stored in the outbox.</summary>
     public void ClearEvents() => _events.Clear();
 
@@ -44,7 +50,10 @@ public sealed class Session
     /// thief, and nobody can tell which one is calling: the session is revoked and both must sign in again. The caller
     /// must save the session on failure too, or the revocation is lost.
     /// </summary>
-    public Result Redeem(RefreshToken token, DateTimeOffset now)
+    /// <param name="token">The token presented.</param>
+    /// <param name="now">The time of the request.</param>
+    /// <param name="sessionLifetime">How long a session may last from its sign-in (<see cref="EndsAt"/>).</param>
+    public Result Redeem(RefreshToken token, DateTimeOffset now, TimeSpan sessionLifetime)
     {
         ArgumentNullException.ThrowIfNull(token);
 
@@ -66,7 +75,8 @@ public sealed class Session
             return IdentityErrors.InvalidRefreshToken;
         }
 
-        if (now >= token.ExpiresAt)
+        // Checked after the reuse: a stolen token replayed on an ended session still revokes it and says so.
+        if (now >= token.ExpiresAt || now >= EndsAt(sessionLifetime))
         {
             return IdentityErrors.InvalidRefreshToken;
         }

@@ -4,12 +4,16 @@ using Banking.Messaging.RabbitMq;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 
 namespace Banking.Messaging;
 
 public static class MessagingModule
 {
+    /// <summary>The tag of the checks that decide readiness; the same value as <c>Banking.Web.Health.HealthEndpoints.Ready</c>.</summary>
+    public const string ReadinessTag = "ready";
+
     /// <summary>
     /// The broker connections and the relay and consumer settings, once for the whole application. Settings are checked when the
     /// application starts, not here, so tools that build the host without running it (<c>dotnet ef</c>) work without them.
@@ -40,6 +44,9 @@ public static class MessagingModule
             new RabbitMqConnection(provider.GetRequiredService<IOptions<RabbitMqOptions>>(), RabbitMqConnection.Publishing));
         services.AddKeyedSingleton(RabbitMqConnection.Consuming, (provider, _) =>
             new RabbitMqConnection(provider.GetRequiredService<IOptions<RabbitMqOptions>>(), RabbitMqConnection.Consuming));
+
+        // Part of readiness, but only as degraded: requests do not need the broker.
+        services.AddHealthChecks().AddCheck<RabbitMqHealthCheck>("rabbitmq", HealthStatus.Degraded, [ReadinessTag], TimeSpan.FromSeconds(3));
 
         return services;
     }

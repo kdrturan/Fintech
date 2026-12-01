@@ -18,6 +18,20 @@ public sealed class TransferRecoveryTests(BankingApiFactory api) : IClassFixture
 
     private readonly BankingClient _client = api.CreateBankingClient();
 
+    [Theory]
+    [InlineData("TransferRecovery:Interval", "00:00:00")]
+    [InlineData("TransferRecovery:StuckAfter", "00:00:00")]
+    [InlineData("TransferRecovery:BatchSize", "0")]
+    [InlineData("TransferRecovery:BatchSize", "1001")]
+    public void Wrong_settings_stop_the_application_from_starting(string key, string value)
+    {
+        // Before 5.1 a zero interval failed only when the job started its timer, and a zero StuckAfter quietly raced
+        // every request still working on its transfer.
+        using var misconfigured = api.WithWebHostBuilder(builder => builder.UseSetting(key, value));
+
+        Should.Throw<Exception>(() => misconfigured.Services).Message.ShouldContain(key);
+    }
+
     [Fact]
     public async Task A_transfer_stuck_before_posting_is_completed_and_the_money_moves()
     {

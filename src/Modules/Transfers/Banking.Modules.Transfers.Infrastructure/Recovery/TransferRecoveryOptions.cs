@@ -4,6 +4,8 @@ public sealed class TransferRecoveryOptions
 {
     public const string SectionName = "TransferRecovery";
 
+    public const int MaxBatchSize = 1000;
+
     /// <summary>Tests switch the background loop off and run <see cref="StuckTransferRecovery"/> themselves.</summary>
     public bool Enabled { get; set; } = true;
 

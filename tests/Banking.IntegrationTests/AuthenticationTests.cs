@@ -35,6 +35,8 @@ public sealed class AuthenticationTests(BankingApiFactory api) : IClassFixture<B
         using var response = await _anonymous.GetAsync($"/accounts/{Guid.NewGuid()}", Cancellation);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        response.Headers.WwwAuthenticate.ToString().ShouldStartWith("Bearer");
+        (await BankingClient.ErrorCodeAsync(response)).ShouldBe("auth.unauthenticated");
     }
 
     [Fact]
@@ -70,6 +72,9 @@ public sealed class AuthenticationTests(BankingApiFactory api) : IClassFixture<B
         using var response = await GetMeAsync(Token(api.CustomerId, key: otherKey.ExportParameters(includePrivateParameters: true)));
 
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+
+        // Not "expired": refreshing would not help, and a forger learns nothing about why.
+        (await BankingClient.ErrorCodeAsync(response)).ShouldBe("auth.unauthenticated");
     }
 
     [Fact]
@@ -87,6 +92,10 @@ public sealed class AuthenticationTests(BankingApiFactory api) : IClassFixture<B
         using var response = await GetMeAsync(Token(api.CustomerId, expires: DateTime.UtcNow.AddMinutes(-1)));
 
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+
+        // The one failure a client can fix by itself: refresh the token and send the request again.
+        (await BankingClient.ErrorCodeAsync(response)).ShouldBe("auth.token_expired");
+        response.Headers.WwwAuthenticate.ToString().ShouldContain("invalid_token");
     }
 
     [Fact]

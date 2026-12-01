@@ -121,7 +121,7 @@ dotnet user-secrets set "SeedTeller:Password" "<12+ characters: upper, lower, di
 dotnet run --project src/Banking.Api
 ```
 
-The API listens on `http://localhost:5104`. Liveness check: `GET /health`. The OpenAPI document is served at `/openapi/v1.json` in Development. `src/Banking.Api/Banking.Api.http` contains ready-to-send requests: register, sign in, then paste the access token into `@token`.
+The API listens on `http://localhost:5104`. Liveness: `GET /health` or `/health/live` (no dependencies). Readiness: `GET /health/ready` (503 without PostgreSQL; `Degraded` but still 200 without RabbitMQ, since requests do not need it). The OpenAPI document is served at `/openapi/v1.json` in Development. `src/Banking.Api/Banking.Api.http` contains ready-to-send requests: register, sign in, then paste the access token into `@token`.
 
 ## API
 

@@ -1,3 +1,4 @@
+using Banking.Web.Errors;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Configuration;
@@ -50,6 +51,21 @@ public static class JwtAuthentication
                     // The default tolerance for clock differences is 5 minutes, which would let a 15-minute token
                     // live for 20. The servers share one clock source, so 30 seconds is enough.
                     ClockSkew = TimeSpan.FromSeconds(30),
+                };
+
+                // The 401 itself (status and WWW-Authenticate header) stays the handler's; only an expired token is told
+                // apart, so the client knows that refreshing will help. Any other failure says no more than "unauthenticated".
+                options.Events = new JwtBearerEvents
+                {
+                    OnChallenge = context =>
+                    {
+                        if (context.AuthenticateFailure is SecurityTokenExpiredException)
+                        {
+                            context.HttpContext.Items[ProblemDetailsSetup.ErrorCodeItem] = ProblemDetailsSetup.TokenExpired;
+                        }
+
+                        return Task.CompletedTask;
+                    },
                 };
             });
 

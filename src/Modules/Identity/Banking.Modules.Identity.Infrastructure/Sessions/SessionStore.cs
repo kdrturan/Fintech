@@ -48,7 +48,7 @@ internal sealed class SessionStore(IdentityModuleDbContext db, IOptions<RefreshT
         var session = await db.Sessions.SingleAsync(row => row.Id == sessionId, cancellationToken);
         var token = await db.RefreshTokens.SingleAsync(row => row.TokenHash == hash, cancellationToken);
 
-        var redeemed = session.Redeem(token, time.GetUtcNow());
+        var redeemed = session.Redeem(token, time.GetUtcNow(), options.Value.SessionLifetime);
         var next = redeemed.IsSuccess ? Issue(session) : null;
 
         // Saved on failure too: a reused token revokes its session.
@@ -74,11 +74,15 @@ internal sealed class SessionStore(IdentityModuleDbContext db, IOptions<RefreshT
     {
         // 256 random bits. Unlike a password it cannot be guessed, so a fast hash is enough to store it.
         var token = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        var expiresAt = time.GetUtcNow() + options.Value.Lifetime;
+        // Never beyond the end of the session: the client sees when it will have to sign in again.
+        var lifetime = options.Value;
+        var expiresAt = Min(time.GetUtcNow() + lifetime.Lifetime, session.EndsAt(lifetime.SessionLifetime));
 
         db.RefreshTokens.Add(RefreshToken.Issue(session, Hash(token), expiresAt));
         return new IssuedRefreshToken(token, expiresAt);
     }
+
+    private static DateTimeOffset Min(DateTimeOffset first, DateTimeOffset second) => first <= second ? first : second;
 
     private static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 }

@@ -188,6 +188,54 @@ public sealed class RefreshTokenTests(BankingApiFactory api) : IClassFixture<Ban
     }
 
     /// <summary>Waits until this many connections to the test's database are waiting for a lock.</summary>
+    [Fact]
+    public async Task A_session_ends_30_days_after_the_sign_in_however_often_it_was_refreshed()
+    {
+        var first = await SignInAsync(await RegisterAsync());
+        var fresh = await RefreshedAsync(first.RefreshToken);
+        var userId = Guid.Parse(new JsonWebToken(first.AccessToken).Subject);
+
+        // Signed in 31 days ago. The token was issued a moment ago and is good for 14 more days; the session is not.
+        await using (var scope = api.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IdentityModuleDbContext>().Database.ExecuteSqlAsync(
+                $"UPDATE identity.sessions SET started_at = started_at - interval '31 days' WHERE user_id = {userId}",
+                Cancellation);
+        }
+
+        using var response = await RefreshAsync(fresh.RefreshToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+
+        // The same answer as for any other refresh token that no longer works (ADR 0018).
+        (await BankingClient.ErrorCodeAsync(response)).ShouldBe("auth.invalid_refresh_token");
+    }
+
+    [Fact]
+    public async Task A_refresh_token_never_outlives_its_session()
+    {
+        await using var shortSessions = api.WithWebHostBuilder(builder => builder.UseSetting("RefreshToken:SessionLifetime", "01:00:00"));
+        using var client = shortSessions.CreateClient();
+        var email = await RegisterAsync();
+
+        using var signedIn = await client.PostAsJsonAsync("/auth/login", new { email, password = BankingApiFactory.Password }, Cancellation);
+        var first = (await signedIn.Content.ReadFromJsonAsync<LoginDto>(Cancellation))!;
+        using var refreshed = await client.PostAsJsonAsync("/auth/refresh", new { refreshToken = first.RefreshToken }, Cancellation);
+        var second = (await refreshed.Content.ReadFromJsonAsync<LoginDto>(Cancellation))!;
+
+        // Not 14 days: the client is told when it will have to sign in again, and refreshing does not move that.
+        (first.RefreshTokenExpiresAt - DateTimeOffset.UtcNow).ShouldBeInRange(TimeSpan.FromMinutes(59), TimeSpan.FromHours(1));
+        second.RefreshTokenExpiresAt.ShouldBe(first.RefreshTokenExpiresAt, TimeSpan.FromMilliseconds(1));
+    }
+
+    [Fact]
+    public void A_session_lifetime_of_zero_stops_the_application_from_starting()
+    {
+        using var misconfigured = api.WithWebHostBuilder(builder => builder.UseSetting("RefreshToken:SessionLifetime", "00:00:00"));
+
+        Should.Throw<Exception>(() => misconfigured.Services).Message.ShouldContain("RefreshToken:SessionLifetime");
+    }
+
     private async Task WaitUntilBlockedAsync(int expected)
     {
         for (var attempt = 0; attempt < 200; attempt++)

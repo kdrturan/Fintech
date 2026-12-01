@@ -9,6 +9,8 @@ public sealed class SessionEventTests
 
     private static readonly DateTimeOffset Expiry = Now.AddDays(14);
 
+    private static readonly TimeSpan SessionLifetime = TimeSpan.FromDays(30);
+
     [Fact]
     public void A_new_session_records_that_it_started()
     {
@@ -22,7 +24,7 @@ public sealed class SessionEventTests
     {
         var (session, token) = StartedSession();
 
-        session.Redeem(token, Now);
+        session.Redeem(token, Now, SessionLifetime);
 
         session.Events.ShouldBeEmpty();
     }
@@ -31,9 +33,9 @@ public sealed class SessionEventTests
     public void Reusing_a_token_records_that_the_session_was_revoked()
     {
         var (session, token) = StartedSession();
-        session.Redeem(token, Now);
+        session.Redeem(token, Now, SessionLifetime);
 
-        session.Redeem(token, Now.AddMinutes(1));
+        session.Redeem(token, Now.AddMinutes(1), SessionLifetime);
 
         session.Events.ShouldBe([new SessionRevokedForReuseEvent()]);
     }
@@ -42,12 +44,12 @@ public sealed class SessionEventTests
     public void A_revoked_session_records_it_only_once()
     {
         var (session, token) = StartedSession();
-        session.Redeem(token, Now);
-        session.Redeem(token, Now.AddMinutes(1));
+        session.Redeem(token, Now, SessionLifetime);
+        session.Redeem(token, Now.AddMinutes(1), SessionLifetime);
         session.ClearEvents();
 
         // The thief, or the customer, tries again: the session is already revoked and has nothing new to say.
-        session.Redeem(token, Now.AddMinutes(2));
+        session.Redeem(token, Now.AddMinutes(2), SessionLifetime);
 
         session.Events.ShouldBeEmpty();
     }
@@ -57,7 +59,7 @@ public sealed class SessionEventTests
     {
         var (session, token) = StartedSession();
 
-        session.Redeem(token, Expiry.AddSeconds(1));
+        session.Redeem(token, Expiry.AddSeconds(1), SessionLifetime);
 
         session.Events.ShouldBeEmpty();
     }
