@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/kdrturan/Fintech/actions/workflows/ci.yml/badge.svg)](https://github.com/kdrturan/Fintech/actions/workflows/ci.yml)
 
-A digital banking and wallet backend built with .NET 10 and PostgreSQL, focused on the problems that make financial systems hard: **atomic money movement, a double-entry ledger, concurrency, and idempotency.**
+A digital banking and wallet backend built with .NET 10, PostgreSQL and RabbitMQ, focused on the problems that make financial systems hard: **atomic money movement, a double-entry ledger, concurrency, idempotency, and reliable messaging.**
 
-> Status: phase 3 of the [roadmap](docs/roadmap.md) is done: customers register and sign in, tellers pay cash in, and every account, transfer and history page is reachable only by its owner. Money moves safely under concurrent requests, retries and crashes (phase 2). Phase 4 (messaging) is next.
+> Status: phase 4 of the [roadmap](docs/roadmap.md) is done: every change announces itself through a transactional outbox and RabbitMQ, customers are told when money arrives or leaves, and an append-only, hash-chained audit log records who did what. Customers register and sign in, and reach only what is theirs (phase 3); money moves safely under concurrent requests, retries and crashes (phase 2). Phase 5 (operations) is next.
 
 ## Architecture
 
@@ -24,9 +24,27 @@ A **modular monolith**: one deployable application whose modules are isolated as
                                         +--------------+
 ```
 
+After the commit, modules announce what happened (phase 4):
+
+```
+  Ledger / Transfers / Identity
+    change + event, one transaction ──► <module>.outbox
+                                            │ relay: FOR UPDATE SKIP LOCKED, publisher confirms
+                                            ▼
+                                  banking.events (topic) ──► unrouted (nobody listens yet)
+                                       │             │
+                    4 event types      ▼             ▼   "#": every event
+                     banking.events.notifications   banking.events.audit
+                       inbox ─► notifications       inbox ─► audit.records
+                       (GET /notifications)         (append-only, hash chain)
+                       + .dead                      + .dead
+```
+
 The **Ledger** is the single place where money moves: it applies balanced journal entries atomically and idempotently ([ADR 0009](docs/adr/0009-double-entry-ledger-model.md)). Business modules such as **Transfers** (and later Payments) own workflows and ask the Ledger to post. See [ADR 0003](docs/adr/0003-modular-monolith-with-ledger-as-posting-engine.md) for the reasoning and the alternatives that were rejected.
 
 The **Identity** module registers users and issues the tokens: short RS256 access tokens and rotating refresh tokens ([ADR 0017](docs/adr/0017-identity-with-aspnet-core-identity-and-own-jwts.md), [ADR 0018](docs/adr/0018-access-and-refresh-tokens.md)). The other modules never call it; they read the caller's id from the token. Roles decide what a caller may do, and the Ledger checks who owns each account ([ADR 0019](docs/adr/0019-authorization-roles-and-account-ownership.md)).
+
+Modules never call each other to learn what happened: they listen to **events** ([ADR 0024](docs/adr/0024-what-modules-announce.md)). An event is written in the same transaction as the change it announces and published by a relay ([ADR 0022](docs/adr/0022-integration-events-through-a-transactional-outbox.md)); each consumer has its own queue, an inbox that recognises a second copy, and a dead letter queue ([ADR 0023](docs/adr/0023-rabbitmq-topology-and-idempotent-consumers.md)). **Notifications** tells customers about their money ([ADR 0025](docs/adr/0025-notifications-module-fed-by-events.md)). **Audit** records every event in a table the database will not let anyone change ([ADR 0026](docs/adr/0026-audit-log-fed-by-events.md)), each record linked to the one before it by a keyed hash ([ADR 0027](docs/adr/0027-audit-hash-chain-with-a-key-outside-the-database.md)).
 
 Module boundaries are enforced by [architecture tests](tests/Banking.ArchitectureTests) that inspect the compiled assemblies, not by convention. HTTP endpoints are controllers in a `Presentation` project per module ([ADR 0005](docs/adr/0005-use-controllers-for-http-endpoints.md), [ADR 0013](docs/adr/0013-http-api-layer.md)).
 
@@ -41,6 +59,9 @@ Module boundaries are enforced by [architecture tests](tests/Banking.Architectur
 | A crash after the money moved | The transfer is recorded as `Pending` first; a recovery job finishes it ([ADR 0014](docs/adr/0014-synchronous-transfers-and-recovery.md)) |
 | The recovery job posts the same transfer again | The Ledger's unique idempotency key returns the original result ([ADR 0012](docs/adr/0012-idempotency.md)) |
 | The request and the recovery job finish the same transfer | Optimistic concurrency on `xmin`: the later write loses ([ADR 0011](docs/adr/0011-concurrency-control.md)) |
+| The money moved but the broker is down | The event waits in the module's outbox, written in the same transaction, until the broker is back ([ADR 0022](docs/adr/0022-integration-events-through-a-transactional-outbox.md)) |
+| An event arrives twice | Each consumer's inbox handles it once ([ADR 0023](docs/adr/0023-rabbitmq-topology-and-idempotent-consumers.md)) |
+| Someone changes the audit trail afterwards | Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE`; a keyed hash chain shows what got past them ([ADR 0026](docs/adr/0026-audit-log-fed-by-events.md), [ADR 0027](docs/adr/0027-audit-hash-chain-with-a-key-outside-the-database.md)) |
 
 ## Repository layout
 
@@ -50,14 +71,17 @@ src/
   BuildingBlocks/
     Banking.SharedKernel/         Money, Currency, Result, Error
     Banking.Web/                  problem details, JWT validation, Idempotency-Key filter and store
+    Banking.Messaging/            outbox and relay, inbox and consumers, RabbitMQ topology
   Modules/
     Identity/                     Domain / Application / Infrastructure / Contracts / Presentation
     Ledger/                       Domain / Application / Infrastructure / Contracts / Presentation
     Transfers/                    Domain / Application / Infrastructure / Contracts / Presentation
+    Notifications/                Domain / Application / Infrastructure / Presentation
+    Audit/                        Domain / Infrastructure
 tests/
   Banking.UnitTests/              domain rules, no database
   Banking.ArchitectureTests/      dependency rules between modules and layers
-  Banking.IntegrationTests/       the real API on a real PostgreSQL through Testcontainers
+  Banking.IntegrationTests/       the real API on a real PostgreSQL and RabbitMQ through Testcontainers
 docs/
   adr/                            architecture decision records
   roadmap.md
@@ -69,9 +93,9 @@ Prerequisites: .NET SDK 10.0.203 or later (any 10.0 feature band, see `global.js
 
 ```bash
 dotnet tool restore                 # dotnet-ef, pinned in .config/dotnet-tools.json
-docker compose up -d                # local PostgreSQL 18 on port 5432
+docker compose up -d                # local PostgreSQL 18 on 5432, RabbitMQ 4 on 5672 (management UI on 15672)
 dotnet build Banking.slnx
-dotnet test --solution Banking.slnx # integration tests start their own PostgreSQL container
+dotnet test --solution Banking.slnx # integration tests start their own PostgreSQL and RabbitMQ containers
 ```
 
 Migrations are applied as an explicit step, never at startup ([ADR 0010](docs/adr/0010-persistence-with-ef-core.md)). One command per database context:
@@ -117,6 +141,7 @@ Every endpoint needs `Authorization: Bearer <access token>` except register, log
 | `POST /accounts/{id}/deposits` | Pays cash in (tellers only) | required |
 | `POST /transfers` | Moves money from the caller's own account; 201 `Completed` or 422 with `transferId` | required |
 | `GET /transfers/{id}` | Returns a transfer's status and failure reason (who requested it) | |
+| `GET /notifications` | The caller's notifications, newest first, in pages: `limit`, `after` | |
 
 Errors are RFC 9457 problem details with a stable `errorCode` ([ADR 0013](docs/adr/0013-http-api-layer.md)).
 
@@ -145,3 +170,9 @@ Errors are RFC 9457 problem details with a stable `errorCode` ([ADR 0013](docs/a
 | [0019](docs/adr/0019-authorization-roles-and-account-ownership.md) | Authorization: roles for what you may do, ownership for what is yours |
 | [0020](docs/adr/0020-idempotency-keys-per-user.md) | Idempotency keys belong to the user who sent them |
 | [0021](docs/adr/0021-account-history-with-keyset-pages.md) | Account history: keyset pages ordered by posting id |
+| [0022](docs/adr/0022-integration-events-through-a-transactional-outbox.md) | Publish integration events through a transactional outbox, with our own relay |
+| [0023](docs/adr/0023-rabbitmq-topology-and-idempotent-consumers.md) | RabbitMQ topology and idempotent consumers |
+| [0024](docs/adr/0024-what-modules-announce.md) | Events: the Ledger announces every change to a customer account |
+| [0025](docs/adr/0025-notifications-module-fed-by-events.md) | Notifications: a module that learns everything from events |
+| [0026](docs/adr/0026-audit-log-fed-by-events.md) | Audit log: an append-only module fed by every event |
+| [0027](docs/adr/0027-audit-hash-chain-with-a-key-outside-the-database.md) | Audit hash chain: a keyed hash per record, with the key outside the database |
