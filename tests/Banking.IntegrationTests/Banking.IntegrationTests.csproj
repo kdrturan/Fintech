@@ -11,4 +11,9 @@
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.Extensions.Diagnostics.Testing" />
   </ItemGroup>
+
+  <ItemGroup>
+    <!-- The same role scripts as docker compose: the tests set the database up the way the bank is set up. -->
+    <None Include="..\..\db\init\*.sql" LinkBase="db" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

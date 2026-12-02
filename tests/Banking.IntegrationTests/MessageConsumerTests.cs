@@ -51,7 +51,9 @@ public sealed class MessageConsumerTests(BankingApiFactory api) : IClassFixture<
                 .SingleAsync(Cancellation);
             if (!exists)
             {
-                await db.Database.ExecuteSqlRawAsync(db.Database.GenerateCreateScript(), Cancellation);
+                // As the owner, as a migration would: the application role may not create a schema. The default
+                // privileges of db/init give its rows to the application.
+                await api.AsOwnerAsync(db.Database.GenerateCreateScript());
             }
         }
 

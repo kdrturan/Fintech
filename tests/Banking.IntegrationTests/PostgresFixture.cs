@@ -13,13 +13,26 @@ using Testcontainers.PostgreSql;
 
 namespace Banking.IntegrationTests;
 
+/// <summary>Connection strings for one test database: as the application connects, and as the owner of its tables.</summary>
+/// <param name="App">banking_app: works with rows. The API under test connects as this one.</param>
+/// <param name="Owner">banking_owner: may change the tables. For tests that break things on purpose.</param>
+public sealed record TestDatabase(string App, string Owner);
+
 /// <summary>
-/// One disposable PostgreSQL container shared by every test in the assembly. Migrations run once, into a
-/// template database; every test class then gets its own copy of it (<see cref="CreateDatabaseAsync"/>),
-/// so classes can run in parallel without seeing each other's data. See docs/adr/0016.
+/// One disposable PostgreSQL container shared by every test in the assembly. The roles come from db/init, as in docker
+/// compose; migrations run once, as the owner, into a template database; every test class then gets its own copy of it
+/// (<see cref="CreateDatabaseAsync"/>), so classes can run in parallel without seeing each other's data. See docs/adr/0016.
 /// </summary>
 public sealed class PostgresFixture : IAsyncLifetime
 {
+    /// <summary>The roles of db/init/01-roles.sql.</summary>
+    public static class Roles
+    {
+        public const string Owner = "banking_owner";
+
+        public const string App = "banking_app";
+    }
+
     private const string TemplateDatabase = "banking_template";
 
     // The concurrency tests open many connections at once; the default limit of 100 is shared by all classes.
@@ -33,8 +46,13 @@ public sealed class PostgresFixture : IAsyncLifetime
     {
         await _container.StartAsync();
 
-        await ExecuteAsync($"CREATE DATABASE {TemplateDatabase}");
-        var template = ConnectionStringFor(TemplateDatabase);
+        await ExecuteAsync(ConnectionString, await ScriptAsync("01-roles.sql"));
+        await ExecuteAsync(ConnectionString, $"CREATE DATABASE {TemplateDatabase}");
+        await ExecuteAsync(ConnectionStringFor(TemplateDatabase), await ScriptAsync("02-privileges.sql"));
+
+        // Migrations run as the owner, so the owner owns what they create, and the default privileges give the rows to
+        // the application.
+        var template = ConnectionStringFor(TemplateDatabase, Roles.Owner);
 
         var services = new ServiceCollection()
             .AddIdempotency(template)
@@ -60,21 +78,34 @@ public sealed class PostgresFixture : IAsyncLifetime
     }
 
     /// <summary>A fresh database with every migration applied, copied from the template in about 100 ms.</summary>
-    public async Task<string> CreateDatabaseAsync()
+    public async Task<TestDatabase> CreateDatabaseAsync()
     {
         var name = $"test_{Guid.NewGuid():N}";
-        await ExecuteAsync($"CREATE DATABASE {name} TEMPLATE {TemplateDatabase}");
-        return ConnectionStringFor(name);
+        await ExecuteAsync(ConnectionString, $"CREATE DATABASE {name} TEMPLATE {TemplateDatabase}");
+
+        // The copy has the template's tables and default privileges, but not its database privileges: those belong to
+        // the database itself. The script says it: run in each database.
+        await ExecuteAsync(ConnectionStringFor(name), await ScriptAsync("02-privileges.sql"));
+        return new TestDatabase(ConnectionStringFor(name, Roles.App), ConnectionStringFor(name, Roles.Owner));
     }
 
     public ValueTask DisposeAsync() => _container.DisposeAsync();
 
-    private string ConnectionStringFor(string database) =>
-        new NpgsqlConnectionStringBuilder(ConnectionString) { Database = database }.ConnectionString;
+    /// <summary>As the superuser of the container, or as one of the bank's roles (their passwords are those of db/init).</summary>
+    private string ConnectionStringFor(string database, string? role = null) =>
+        new NpgsqlConnectionStringBuilder(ConnectionString)
+        {
+            Database = database,
+            Username = role ?? new NpgsqlConnectionStringBuilder(ConnectionString).Username,
+            Password = role ?? new NpgsqlConnectionStringBuilder(ConnectionString).Password,
+        }.ConnectionString;
 
-    private async Task ExecuteAsync(string sql)
+    private static Task<string> ScriptAsync(string name) =>
+        File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "db", name));
+
+    private static async Task ExecuteAsync(string connectionString, string sql)
     {
-        await using var connection = new NpgsqlConnection(ConnectionString);
+        await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync();

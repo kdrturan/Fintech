@@ -95,19 +95,24 @@ Prerequisites: .NET SDK 10.0.203 or later (any 10.0 feature band, see `global.js
 dotnet tool restore                 # dotnet-ef, pinned in .config/dotnet-tools.json
 docker compose up -d                # local PostgreSQL 18 on 5432, RabbitMQ 4 on 5672 (management UI on 15672), Valkey on 6379, Aspire Dashboard on 18888
 dotnet build Banking.slnx
-dotnet test --solution Banking.slnx # integration tests start their own PostgreSQL and RabbitMQ containers
+dotnet test --solution Banking.slnx # integration tests start their own PostgreSQL, RabbitMQ and Valkey containers
 ```
 
-Migrations are applied as an explicit step, never at startup ([ADR 0010](docs/adr/0010-persistence-with-ef-core.md)). One command per database context:
+The database has two roles ([db/init](db/init), faz 5.6): `banking_owner` owns the schemas and tables and is used only by migrations; `banking_app` is what the API connects as, and may only work with rows (on `audit.records`, only add and read). The API cannot drop, alter or truncate a table, nor switch the audit triggers off, whatever SQL it is made to run. `docker compose up` creates both roles on a **fresh** volume; a volume from before 5.6 needs `docker compose down -v` once (or `db/init/*.sql` run by hand as the superuser).
+
+Migrations are applied as an explicit step, never at startup ([ADR 0010](docs/adr/0010-persistence-with-ef-core.md)), and as the owner. One command per database context:
 
 ```bash
-dotnet ef database update --project src/BuildingBlocks/Banking.Web --startup-project src/Banking.Api --context IdempotencyDbContext
-dotnet ef database update --project src/Modules/Identity/Banking.Modules.Identity.Infrastructure --startup-project src/Banking.Api --context IdentityModuleDbContext
-dotnet ef database update --project src/Modules/Ledger/Banking.Modules.Ledger.Infrastructure --startup-project src/Banking.Api --context LedgerDbContext
-dotnet ef database update --project src/Modules/Transfers/Banking.Modules.Transfers.Infrastructure --startup-project src/Banking.Api --context TransfersDbContext
-dotnet ef database update --project src/Modules/Notifications/Banking.Modules.Notifications.Infrastructure --startup-project src/Banking.Api --context NotificationsDbContext
-dotnet ef database update --project src/Modules/Audit/Banking.Modules.Audit.Infrastructure --startup-project src/Banking.Api --context AuditDbContext
+OWNER="Host=localhost;Port=5432;Database=banking;Username=banking_owner;Password=banking_owner"
+dotnet ef database update --connection "$OWNER" --project src/BuildingBlocks/Banking.Web --startup-project src/Banking.Api --context IdempotencyDbContext
+dotnet ef database update --connection "$OWNER" --project src/Modules/Identity/Banking.Modules.Identity.Infrastructure --startup-project src/Banking.Api --context IdentityModuleDbContext
+dotnet ef database update --connection "$OWNER" --project src/Modules/Ledger/Banking.Modules.Ledger.Infrastructure --startup-project src/Banking.Api --context LedgerDbContext
+dotnet ef database update --connection "$OWNER" --project src/Modules/Transfers/Banking.Modules.Transfers.Infrastructure --startup-project src/Banking.Api --context TransfersDbContext
+dotnet ef database update --connection "$OWNER" --project src/Modules/Notifications/Banking.Modules.Notifications.Infrastructure --startup-project src/Banking.Api --context NotificationsDbContext
+dotnet ef database update --connection "$OWNER" --project src/Modules/Audit/Banking.Modules.Audit.Infrastructure --startup-project src/Banking.Api --context AuditDbContext
 ```
+
+In PowerShell, set it with `$OWNER = "Host=..."` and pass `--connection $OWNER`.
 
 Three secrets never go into the repository: a MediatR license key (free Community license, [ADR 0015](docs/adr/0015-use-mediatr.md)), the RSA key that signs access tokens, and the key of the audit hash chain. The API refuses to start without the two keys. Generate them in PowerShell and store all three with user-secrets. `SeedTeller` is optional: the API creates that teller when it starts, and without one nobody can pay cash in.
 

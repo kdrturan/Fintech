@@ -179,7 +179,7 @@ public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingA
         }
 
         // Notifications loses its table, as if its database were broken: every delivery of the credit fails.
-        await NotificationsSqlAsync(host, "ALTER TABLE notifications.notifications RENAME TO notifications_gone");
+        await NotificationsSqlAsync("ALTER TABLE notifications.notifications RENAME TO notifications_gone");
         try
         {
             await DeliverAsync(host);
@@ -189,7 +189,7 @@ public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingA
         }
         finally
         {
-            await NotificationsSqlAsync(host, "ALTER TABLE notifications.notifications_gone RENAME TO notifications");
+            await NotificationsSqlAsync("ALTER TABLE notifications.notifications_gone RENAME TO notifications");
         }
 
         // One span per delivery, each a failure, all in the deposit's trace; then the queue set the message aside.
@@ -306,11 +306,8 @@ public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingA
         return opened.Single(message => message.Payload.Contains(account.Id.ToString(), StringComparison.Ordinal));
     }
 
-    private static async Task NotificationsSqlAsync(WebApplicationFactory<Program> host, string sql)
-    {
-        await using var scope = host.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<NotificationsDbContext>().Database.ExecuteSqlRawAsync(sql, Cancellation);
-    }
+    /// <summary>As the owner of the table: the application role may not rename it.</summary>
+    private Task NotificationsSqlAsync(string sql) => api.AsOwnerAsync(sql);
 
     /// <summary>One round of the Ledger's relay, then the Audit consumer until its queue is empty.</summary>
     private static async Task DeliverAsync(WebApplicationFactory<Program> host)

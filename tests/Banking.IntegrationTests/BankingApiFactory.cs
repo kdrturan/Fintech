@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Npgsql;
 
 namespace Banking.IntegrationTests;
 
@@ -40,6 +41,9 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
 
     public string ConnectionString { get; private set; } = string.Empty;
 
+    /// <summary>The same database as the owner of its tables, for tests that break things on purpose (<see cref="AsOwnerAsync"/>).</summary>
+    public string OwnerConnectionString { get; private set; } = string.Empty;
+
     public string RabbitMqConnectionString => rabbitMq.ConnectionString;
 
     public string ValkeyConnectionString => valkey.ConnectionString;
@@ -52,7 +56,7 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
 
     public async ValueTask InitializeAsync()
     {
-        ConnectionString = await postgres.CreateDatabaseAsync();
+        (ConnectionString, OwnerConnectionString) = await postgres.CreateDatabaseAsync();
         (CustomerId, _accessToken) = await RegisterAndSignInAsync(NewEmail());
         _tellerToken = await SignInAsync(TellerEmail);
     }
@@ -105,6 +109,18 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
         using var signedIn = await client.PostAsJsonAsync("/auth/login", new { email, password = Password }, cancellation);
         signedIn.StatusCode.ShouldBe(HttpStatusCode.OK);
         return (await signedIn.Content.ReadFromJsonAsync<LoginDto>(cancellation))!.AccessToken;
+    }
+
+    /// <summary>
+    /// Runs SQL as the owner of the tables: renaming a table, adding a trigger, switching triggers off. The API connects
+    /// as the application role and can do none of that, which is the point of 5.6.
+    /// </summary>
+    public async Task AsOwnerAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(OwnerConnectionString);
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
     }
 
     public static string NewEmail() => $"user-{Guid.NewGuid():N}@example.com";

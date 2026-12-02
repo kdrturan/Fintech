@@ -81,7 +81,7 @@ public sealed class TransferOutboxTests(BankingApiFactory api) : IClassFixture<B
 
         // Make the outbox refuse every row, as a full disk or a broken constraint would. Tests of a class run one at a
         // time, and this class has a database of its own, so nothing else is writing to it meanwhile.
-        await db.Database.ExecuteSqlRawAsync(RefuseOutboxRows, cancellation);
+        await api.AsOwnerAsync(RefuseOutboxRows);
         try
         {
             transfer.Complete();
@@ -89,7 +89,7 @@ public sealed class TransferOutboxTests(BankingApiFactory api) : IClassFixture<B
         }
         finally
         {
-            await db.Database.ExecuteSqlRawAsync(AcceptOutboxRows, CancellationToken.None);
+            await api.AsOwnerAsync(AcceptOutboxRows);
         }
 
         // Saved apart, the transfer would now be Completed with nobody told about it.

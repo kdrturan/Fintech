@@ -220,13 +220,18 @@ public sealed class AuditTests(BankingApiFactory api) : IClassFixture<BankingApi
         var before = (await RecordsAsync(_ => true)).Count;
         before.ShouldBeGreaterThan(0);
 
+        // The application may not even ask: on the records it has INSERT and SELECT, nothing else (5.6).
         await using (var scope = api.Services.CreateAsyncScope())
         {
             var database = scope.ServiceProvider.GetRequiredService<AuditDbContext>().Database;
             var refused = await Should.ThrowAsync<PostgresException>(() => database.ExecuteSqlRawAsync(sql, Cancellation));
-            refused.SqlState.ShouldBe(PostgresErrorCodes.RaiseException);
-            refused.MessageText.ShouldContain("append-only");
+            refused.SqlState.ShouldBe(PostgresErrorCodes.InsufficientPrivilege);
         }
+
+        // The owner has the privilege, and the triggers stop it there (4.6): two locks, either one enough.
+        var stopped = await Should.ThrowAsync<PostgresException>(() => api.AsOwnerAsync(sql));
+        stopped.SqlState.ShouldBe(PostgresErrorCodes.RaiseException);
+        stopped.MessageText.ShouldContain("append-only");
 
         (await RecordsAsync(_ => true)).Count.ShouldBe(before);
     }

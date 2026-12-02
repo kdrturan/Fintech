@@ -14,6 +14,9 @@ services:
     volumes:
       # PostgreSQL 18 images keep data under a version-specific subdirectory of this path.
       - postgres-data:/var/lib/postgresql
+      # The owner and application roles (db/init). The image runs these on a fresh volume only; an existing one needs
+      # `docker compose down -v` once, or the scripts run by hand.
+      - ./db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       # Probe over TCP: on first start the image runs init scripts on a temporary socket-only
       # server, which a socket-based pg_isready would wrongly report as ready.

@@ -122,7 +122,7 @@ public sealed class MetricsTests(BankingApiFactory api) : IClassFixture<BankingA
             JsonSerializer.Serialize(credit, JsonSerializerOptions.Web),
             Guid.CreateVersion7().ToString());
 
-        await NotificationsSqlAsync(host, "ALTER TABLE notifications.notifications RENAME TO notifications_gone");
+        await NotificationsSqlAsync("ALTER TABLE notifications.notifications RENAME TO notifications_gone");
         try
         {
             while (await notifications.ConsumeOnceAsync(Cancellation))
@@ -131,7 +131,7 @@ public sealed class MetricsTests(BankingApiFactory api) : IClassFixture<BankingA
         }
         finally
         {
-            await NotificationsSqlAsync(host, "ALTER TABLE notifications.notifications_gone RENAME TO notifications");
+            await NotificationsSqlAsync("ALTER TABLE notifications.notifications_gone RENAME TO notifications");
         }
 
         // Five deliveries, five failures, one message set aside.
@@ -176,14 +176,14 @@ public sealed class MetricsTests(BankingApiFactory api) : IClassFixture<BankingA
         (await Meters.ObserveAsync(intact, value => value == 0)).ShouldBe(0);
 
         // A walk that cannot finish leaves no value: the last one, whatever it was, no longer says how the chain is.
-        await AuditSqlAsync(host, "ALTER TABLE audit.records RENAME TO records_gone");
+        await AuditSqlAsync("ALTER TABLE audit.records RENAME TO records_gone");
         try
         {
             await Meters.NoValueAsync(intact);
         }
         finally
         {
-            await AuditSqlAsync(host, "ALTER TABLE audit.records_gone RENAME TO records");
+            await AuditSqlAsync("ALTER TABLE audit.records_gone RENAME TO records");
         }
     }
 
@@ -219,15 +219,8 @@ public sealed class MetricsTests(BankingApiFactory api) : IClassFixture<BankingA
         throw new ShouldAssertException($"{TransferMetrics.Settled} never arrived at /v1/metrics.");
     }
 
-    private static async Task AuditSqlAsync(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> host, string sql)
-    {
-        await using var scope = host.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<AuditDbContext>().Database.ExecuteSqlRawAsync(sql, Cancellation);
-    }
+    /// <summary>As the owner of the tables: the application role may not rename them.</summary>
+    private Task AuditSqlAsync(string sql) => api.AsOwnerAsync(sql);
 
-    private static async Task NotificationsSqlAsync(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> host, string sql)
-    {
-        await using var scope = host.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<NotificationsDbContext>().Database.ExecuteSqlRawAsync(sql, Cancellation);
-    }
+    private Task NotificationsSqlAsync(string sql) => api.AsOwnerAsync(sql);
 }

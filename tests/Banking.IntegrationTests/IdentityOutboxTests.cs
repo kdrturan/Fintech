@@ -186,19 +186,17 @@ public sealed class IdentityOutboxTests(BankingApiFactory api) : IClassFixture<B
         DROP FUNCTION identity.refuse_outbox_row();
         """;
 
+    /// <summary>The trigger goes in as the owner of the table: the application role may not add one.</summary>
     private async Task RefuseOutboxRowsAsync(Func<Task> meanwhile)
     {
-        await using var scope = api.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IdentityModuleDbContext>();
-
-        await db.Database.ExecuteSqlRawAsync(RefuseOutboxRows, Cancellation);
+        await api.AsOwnerAsync(RefuseOutboxRows);
         try
         {
             await meanwhile();
         }
         finally
         {
-            await db.Database.ExecuteSqlRawAsync(AcceptOutboxRows, CancellationToken.None);
+            await api.AsOwnerAsync(AcceptOutboxRows);
         }
     }
 

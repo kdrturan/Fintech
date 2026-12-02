@@ -281,11 +281,8 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
             .SingleAsync(Cancellation);
     }
 
-    private async Task NotificationsTableAsync(string sql)
-    {
-        await using var scope = api.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<NotificationsDbContext>().Database.ExecuteSqlRawAsync(sql, Cancellation);
-    }
+    /// <summary>As the owner of the table: the application role may not rename it.</summary>
+    private Task NotificationsTableAsync(string sql) => api.AsOwnerAsync(sql);
 
     private async Task<List<AuditRecord>> AuditAsync(System.Linq.Expressions.Expression<Func<AuditRecord, bool>> which)
     {

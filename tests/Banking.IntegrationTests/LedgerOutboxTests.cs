@@ -125,14 +125,14 @@ public sealed class LedgerOutboxTests(BankingApiFactory api) : IClassFixture<Ban
         var db = scope.ServiceProvider.GetRequiredService<LedgerDbContext>();
         var poster = scope.ServiceProvider.GetRequiredService<ILedgerPoster>();
 
-        await db.Database.ExecuteSqlRawAsync(RefuseOutboxRows, Cancellation);
+        await api.AsOwnerAsync(RefuseOutboxRows);
         try
         {
             await Should.ThrowAsync<DbUpdateException>(() => poster.PostAsync(CashDeposit(account, 250m), Cancellation));
         }
         finally
         {
-            await db.Database.ExecuteSqlRawAsync(AcceptOutboxRows, CancellationToken.None);
+            await api.AsOwnerAsync(AcceptOutboxRows);
         }
 
         // Stored apart, the customer would have the money and nobody would know who paid it in.
@@ -149,14 +149,14 @@ public sealed class LedgerOutboxTests(BankingApiFactory api) : IClassFixture<Ban
         var db = scope.ServiceProvider.GetRequiredService<LedgerDbContext>();
         var poster = scope.ServiceProvider.GetRequiredService<ILedgerPoster>();
 
-        await db.Database.ExecuteSqlRawAsync(RefuseOutboxRows, Cancellation);
+        await api.AsOwnerAsync(RefuseOutboxRows);
         try
         {
             await Should.ThrowAsync<DbUpdateException>(() => poster.PostAsync(CashDeposit(account, 250m), Cancellation));
         }
         finally
         {
-            await db.Database.ExecuteSqlRawAsync(AcceptOutboxRows, CancellationToken.None);
+            await api.AsOwnerAsync(AcceptOutboxRows);
         }
 
         // The same unit of work saves something else afterwards. The money that never moved must not ride along.

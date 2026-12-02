@@ -27,6 +27,9 @@ public sealed class AuditChainTests(PostgresFixture postgres)
 
     private static readonly byte[] Key = RandomNumberGenerator.GetBytes(AuditChain.MinimumKeySize);
 
+    // The test's database as the owner of audit.records: the only role that can switch its triggers off.
+    private string _owner = string.Empty;
+
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -84,7 +87,7 @@ public sealed class AuditChainTests(PostgresFixture postgres)
         var target = chain[2].Position;
 
         // 4.6 measured it: the owner of the table can switch its triggers off.
-        await AsOwnerPastTheTriggersAsync(audit, change switch
+        await AsOwnerPastTheTriggersAsync(change switch
         {
             "change the payload" => $"UPDATE audit.records SET payload = '{{\"points\":5000}}' WHERE position = {target}",
             "change who did it" => $"UPDATE audit.records SET actor_id = {Guid.CreateVersion7()} WHERE position = {target}",
@@ -122,7 +125,6 @@ public sealed class AuditChainTests(PostgresFixture postgres)
             var forged = AuditRecord.Create(record.MessageId, record.EventType, record.OccurredAt, payload, record.ActorId, record.UserId, record.Subject);
             forger.Append(forged, previous);
             await AsOwnerPastTheTriggersAsync(
-                audit,
                 $"UPDATE audit.records SET payload = {payload}::json, previous_hash = {forged.PreviousHash}, hash = {forged.Hash} WHERE position = {position}");
             previous = forged.Hash!;
         }
@@ -209,8 +211,10 @@ public sealed class AuditChainTests(PostgresFixture postgres)
             })
             .Build();
 
+        var database = await postgres.CreateDatabaseAsync();
+        _owner = database.Owner;
         return new ServiceCollection()
-            .AddAuditModule(await postgres.CreateDatabaseAsync(), configuration)
+            .AddAuditModule(database.App, configuration)
             .BuildServiceProvider();
     }
 
@@ -248,9 +252,14 @@ public sealed class AuditChainTests(PostgresFixture postgres)
     }
 
     /// <summary>The test's connection belongs to the owner of the table, who may switch its triggers off.</summary>
-    private static async Task AsOwnerPastTheTriggersAsync(ServiceProvider audit, FormattableString change)
+    /// <summary>
+    /// The owner of the table, as the test's own connection: the application role may not switch triggers off (5.6),
+    /// and that is the point. What the owner does past them is what the chain must still notice.
+    /// </summary>
+    private async Task AsOwnerPastTheTriggersAsync(FormattableString change)
     {
-        await using var scope = audit.CreateAsyncScope();
+        await using var owner = new ServiceCollection().AddAuditModule(_owner, new ConfigurationBuilder().Build()).BuildServiceProvider();
+        await using var scope = owner.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<AuditDbContext>().Database;
         await using var transaction = await database.BeginTransactionAsync(Cancellation);
         await database.ExecuteSqlRawAsync("ALTER TABLE audit.records DISABLE TRIGGER USER", Cancellation);
