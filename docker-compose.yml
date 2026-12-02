@@ -42,6 +42,19 @@ services:
       timeout: 5s
       retries: 10
 
+  # Rate limit counters, shared by every instance of the API. Speaks the Redis protocol; Valkey is its BSD-licensed fork.
+  # The counters live for a window at most, so nothing is kept on disk.
+  valkey:
+    image: valkey/valkey:9-alpine
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "${VALKEY_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   # Logs, traces and metrics: whatever the API sends over OTLP. UI: http://localhost:18888
   # Development only: it keeps the telemetry in memory, and the UI is open without signing in, so it listens on this
   # machine alone.

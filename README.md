@@ -70,7 +70,7 @@ src/
   Banking.Api/                    host and composition root
   BuildingBlocks/
     Banking.SharedKernel/         Money, Currency, Result, Error
-    Banking.Web/                  problem details, JWT validation, Idempotency-Key filter and store, health checks, logging, traces and metrics
+    Banking.Web/                  problem details, JWT validation, Idempotency-Key filter and store, health checks, logging, traces and metrics, rate limits
     Banking.Messaging/            outbox and relay, inbox and consumers, RabbitMQ topology
   Modules/
     Identity/                     Domain / Application / Infrastructure / Contracts / Presentation
@@ -93,7 +93,7 @@ Prerequisites: .NET SDK 10.0.203 or later (any 10.0 feature band, see `global.js
 
 ```bash
 dotnet tool restore                 # dotnet-ef, pinned in .config/dotnet-tools.json
-docker compose up -d                # local PostgreSQL 18 on 5432, RabbitMQ 4 on 5672 (management UI on 15672), Aspire Dashboard on 18888
+docker compose up -d                # local PostgreSQL 18 on 5432, RabbitMQ 4 on 5672 (management UI on 15672), Valkey on 6379, Aspire Dashboard on 18888
 dotnet build Banking.slnx
 dotnet test --solution Banking.slnx # integration tests start their own PostgreSQL and RabbitMQ containers
 ```
@@ -137,6 +137,21 @@ Besides what ASP.NET Core, Npgsql and the runtime measure, the bank has metrics 
 | `banking.audit.chain_intact` | 1 if the last verification found the audit chain intact, 0 if not; no value before the first one or after one that failed |
 
 Tags never carry an account, a user or a message id.
+
+### Rate limits
+
+Counted in Valkey (Redis protocol, BSD-licensed server), so every instance of the API counts against the same limit. Each check is one Lua script, run by Valkey as a single step and on Valkey's clock. A refused request gets `429` with `Retry-After` and `errorCode: "rate_limited"`.
+
+| Policy | Where | Limit | Counted per | Algorithm | Without Valkey |
+|---|---|---|---|---|---|
+| `login` | `POST /auth/login` | 10 / minute | address | sliding window | refused (`503`) |
+| `login-target` | `POST /auth/login` | 4 / 15 minutes | e-mail and address together | sliding window | refused (`503`) |
+| `register` | `POST /auth/register` | 5 / hour | address | sliding window | let through |
+| `refresh` | `POST /auth/refresh` | 30 / minute | address | sliding window | let through |
+| `money` | `POST /transfers`, `POST /accounts/{id}/deposits` | 30 / minute | customer | token bucket | let through |
+| `general` | everything but `/health` | 300 / minute | customer, or address | token bucket | let through |
+
+`login-target` stops one attempt short of Identity's lockout (5), and counts an address together with the e-mail: one address cannot lock a customer out, and a customer signing in from elsewhere does not wait for whoever is guessing. A successful sign-in clears it. Keys hold a hash of the address or e-mail, never the value, and expire with their window. Limits can be changed under `RateLimits:Policies:{name}` (`PermitLimit`, `Window`). The address is the connection's: behind a proxy, set up forwarded headers for that proxy alone, or every caller shares the proxy's address.
 
 The OpenAPI document is served at `/openapi/v1.json` in Development. `src/Banking.Api/Banking.Api.http` contains ready-to-send requests: register, sign in, then paste the access token into `@token`.
 

@@ -20,6 +20,10 @@
     <PackageReference Include="Serilog.Sinks.OpenTelemetry" />
   </ItemGroup>
 
+  <ItemGroup Label="Rate limiting">
+    <PackageReference Include="StackExchange.Redis" />
+  </ItemGroup>
+
   <ItemGroup Label="Telemetry">
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />

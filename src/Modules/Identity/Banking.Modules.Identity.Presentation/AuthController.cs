@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Banking.Modules.Identity.Application;
 using Banking.Web.Authentication;
 using Banking.Web.Errors;
+using Banking.Web.RateLimiting;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -15,11 +16,12 @@ namespace Banking.Modules.Identity.Presentation;
 /// </summary>
 [ApiController]
 [Route("auth")]
-public sealed class AuthController(ISender sender) : ControllerBase
+public sealed class AuthController(ISender sender, BankingRateLimiter rateLimits) : ControllerBase
 {
     /// <summary>Creates a customer. The response carries no token: the client signs in next, as a person would.</summary>
     [HttpPost("register")]
     [AllowAnonymous]
+    [RateLimit(RateLimitPolicies.Register)]
     [ProducesResponseType<RegisteredUser>(StatusCodes.Status201Created)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
@@ -33,22 +35,47 @@ public sealed class AuthController(ISender sender) : ControllerBase
             : this.Problem(result.Error!);
     }
 
+    /// <summary>
+    /// Two limits before the password is even looked at: per address (the attribute), and per e-mail address and caller
+    /// address together, one attempt short of Identity's lockout. So one address cannot lock a customer out, and a
+    /// customer signing in from elsewhere never waits for whoever is guessing. Both fail closed: without Valkey, no
+    /// guessing at all.
+    /// </summary>
     [HttpPost("login")]
     [AllowAnonymous]
+    [RateLimit(RateLimitPolicies.Login)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [ProducesResponseType<TokenResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> Login(CredentialsRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        // The same e-mail address however it is typed; the limiter hashes it before it goes to Valkey.
+        var target = $"{request.Email.Trim().ToUpperInvariant()}|{RateLimiting.AddressOf(HttpContext)}";
+        var allowed = await rateLimits.TryAcquireAsync(RateLimitPolicies.LoginTarget, target, cancellationToken);
+        if (!allowed.IsAllowed)
+        {
+            return RateLimiting.Refuse(HttpContext, allowed);
+        }
+
         var result = await sender.Send(new LoginCommand(request.Email, request.Password), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : this.Problem(result.Error!);
+        if (!result.IsSuccess)
+        {
+            return this.Problem(result.Error!);
+        }
+
+        // The attempts before this one were the customer's own typing.
+        await rateLimits.ResetAsync(RateLimitPolicies.LoginTarget, target, cancellationToken);
+        return Ok(result.Value);
     }
 
     /// <summary>Exchanges a refresh token for a new pair. The old refresh token is used up, even if the answer is lost.</summary>
     [HttpPost("refresh")]
     [AllowAnonymous]
+    [RateLimit(RateLimitPolicies.Refresh)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [ProducesResponseType<TokenResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]

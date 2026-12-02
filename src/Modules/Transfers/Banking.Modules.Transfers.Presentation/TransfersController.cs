@@ -4,6 +4,7 @@ using Banking.SharedKernel;
 using Banking.Web.Authentication;
 using Banking.Web.Errors;
 using Banking.Web.Idempotency;
+using Banking.Web.RateLimiting;
 using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -20,6 +21,7 @@ public sealed class TransfersController(ISender sender) : ControllerBase
     /// </summary>
     [HttpPost]
     [Idempotent]
+    [RateLimit(RateLimitPolicies.Money)]
     [ProducesResponseType<TransferResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]

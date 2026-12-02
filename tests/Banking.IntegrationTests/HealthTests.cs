@@ -42,6 +42,17 @@ public sealed class HealthTests(BankingApiFactory api) : IClassFixture<BankingAp
     }
 
     [Fact]
+    public async Task Without_Valkey_the_instance_still_takes_requests_but_says_it_is_degraded()
+    {
+        await using var noValkey = api.WithWebHostBuilder(builder => builder.UseSetting("ConnectionStrings:Valkey", "127.0.0.1:1"));
+
+        // Only sign-in needs the limits to be counted (it fails closed); the rest of the bank does not.
+        var (status, body) = await GetAsync(noValkey, "/health/ready");
+        status.ShouldBe(HttpStatusCode.OK);
+        body.ShouldBe("Degraded");
+    }
+
+    [Fact]
     public async Task Without_the_database_the_instance_is_alive_but_not_ready()
     {
         await using var noDatabase = api.WithWebHostBuilder(builder => builder

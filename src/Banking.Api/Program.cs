@@ -13,6 +13,7 @@ using Banking.Web.Errors;
 using Banking.Web.Health;
 using Banking.Web.Idempotency;
 using Banking.Web.Logging;
+using Banking.Web.RateLimiting;
 using Banking.Web.Telemetry;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -64,6 +65,9 @@ builder.Services.AddMessaging(builder.Configuration);
 // Liveness without dependencies, readiness with the database (and the broker, as degraded only).
 builder.Services.AddBankingHealthChecks(connectionString);
 
+// Limits per caller, counted in Valkey so every instance counts against the same limit (faz-5-kararlar §4, §5).
+builder.Services.AddBankingRateLimiting(builder.Configuration);
+
 // Stores Idempotency-Key requests for every module's [Idempotent] endpoints, in its own schema.
 builder.Services.AddIdempotency(connectionString);
 builder.Services.AddIdentityModule(connectionString, builder.Configuration);
@@ -95,6 +99,10 @@ if (!app.Environment.IsDevelopment())
 // Who is calling (the token), then whether they may (the endpoint's policy). The order matters.
 app.UseAuthentication();
 app.UseUserLogContext();
+
+// After authentication, so the general limit counts per customer; before authorization, so a flood of requests that
+// would be refused anyway is cut off first.
+app.UseBankingRateLimiting();
 app.UseAuthorization();
 
 // Load balancers and orchestrators ask without a token: /health and /health/live, /health/ready.

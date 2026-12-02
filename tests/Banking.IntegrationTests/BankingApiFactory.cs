@@ -10,10 +10,12 @@ namespace Banking.IntegrationTests;
 /// <summary>
 /// The real API, in memory, on a database of its own. Used as a class fixture: one per test class.
 /// The background loops (recovery job, outbox relay, consumer subscriptions, audit verification) are off; tests run a round themselves when they need one.
-/// It publishes to a RabbitMQ exchange of its own, so classes do not see each other's messages.
+/// It publishes to a RabbitMQ exchange of its own, so classes do not see each other's messages, and keeps its rate limit
+/// counters under a Valkey key prefix of its own. Rate limits are off: tests send more requests in a second than a
+/// customer would; <see cref="RateLimitingTests"/> turns them on.
 /// Every client it creates is signed in as the class's own customer, unless it asks to be anonymous.
 /// </summary>
-public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture rabbitMq) : WebApplicationFactory<Program>, IAsyncLifetime
+public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture rabbitMq, ValkeyFixture valkey) : WebApplicationFactory<Program>, IAsyncLifetime
 {
     public const string Password = "Correct-Horse-9";
 
@@ -39,6 +41,8 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
     public string ConnectionString { get; private set; } = string.Empty;
 
     public string RabbitMqConnectionString => rabbitMq.ConnectionString;
+
+    public string ValkeyConnectionString => valkey.ConnectionString;
 
     /// <summary>The exchange this factory's API publishes to.</summary>
     public string Exchange { get; } = $"test.{Guid.NewGuid():N}";
@@ -114,6 +118,9 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
         builder.UseSetting("MessageConsumers:Enabled", "false");
         builder.UseSetting("ConnectionStrings:RabbitMq", rabbitMq.ConnectionString);
         builder.UseSetting("RabbitMq:Exchange", Exchange);
+        builder.UseSetting("ConnectionStrings:Valkey", ValkeyConnectionString);
+        builder.UseSetting("RateLimits:Enabled", "false");
+        builder.UseSetting("RateLimits:KeyPrefix", Exchange);
         builder.UseSetting("SeedTeller:Email", TellerEmail);
         builder.UseSetting("SeedTeller:Password", Password);
         using var rsa = RSA.Create(SigningKey);
