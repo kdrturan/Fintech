@@ -16,4 +16,8 @@
     <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="../Banking.SharedKernel/Banking.SharedKernel.csproj" />
+  </ItemGroup>
+
 </Project>

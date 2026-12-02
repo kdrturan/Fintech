@@ -6,6 +6,7 @@ using Banking.Modules.Identity.Infrastructure.Persistence;
 using Banking.Modules.Identity.Infrastructure.Sessions;
 using Banking.Modules.Identity.Infrastructure.Tokens;
 using Banking.Modules.Identity.Infrastructure.Users;
+using Banking.SharedKernel.Cleanup;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -52,6 +53,7 @@ public static class IdentityModule
         services.AddSingleton<IAccessTokenIssuer, JwtAccessTokenIssuer>();
         services.AddScoped<IUserAccounts, UserAccounts>();
         services.AddScoped<ISessions, SessionStore>();
+        services.AddScoped<ICleanupJob, SessionCleanup>();
 
         // Publishes UserRegistered, SignedIn, SignInFailed and SessionRevokedForReuse from identity.outbox.
         services.AddOutboxRelay<IdentityModuleDbContext>();

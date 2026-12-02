@@ -187,7 +187,7 @@ public sealed class RabbitMqConsumer<TContext>(
         var channel = await opened.CreateChannelAsync(cancellationToken: cancellationToken);
         try
         {
-            await RabbitMqTopology.DeclareConsumerAsync(channel, rabbit.Value.Exchange, consumer.Name, consumer.Bindings, cancellationToken);
+            await RabbitMqTopology.DeclareConsumerAsync(channel, rabbit.Value.Exchange, consumer.Name, consumer.Bindings, options.Value.DeadLetterRetention, cancellationToken);
             await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: (ushort)options.Value.Prefetch, global: false, cancellationToken);
         }
         catch

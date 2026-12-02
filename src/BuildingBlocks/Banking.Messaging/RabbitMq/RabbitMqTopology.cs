@@ -69,6 +69,7 @@ public static class RabbitMqTopology
         string exchange,
         string consumer,
         IReadOnlyList<string> bindings,
+        TimeSpan deadLetterRetention,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(channel);
@@ -86,7 +87,14 @@ public static class RabbitMqTopology
             durable: true,
             exclusive: false,
             autoDelete: false,
-            arguments: new Dictionary<string, object?> { ["x-queue-type"] = "quorum" },
+            arguments: new Dictionary<string, object?>
+            {
+                ["x-queue-type"] = "quorum",
+
+                // A message nobody sent back within this long is dropped by the broker: the dead letter queue has no dead
+                // letter queue of its own.
+                ["x-message-ttl"] = (long)deadLetterRetention.TotalMilliseconds,
+            },
             cancellationToken: cancellationToken);
         await channel.QueueBindAsync(deadLetterQueue, deadLetters, routingKey: queue, cancellationToken: cancellationToken);
 

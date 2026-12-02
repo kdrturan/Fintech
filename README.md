@@ -143,6 +143,21 @@ Besides what ASP.NET Core, Npgsql and the runtime measure, the bank has metrics 
 
 Tags never carry an account, a user or a message id.
 
+### Retention
+
+Rows that have outlived their use are removed every hour, 1000 at a time, by each module's own jobs (`Cleanup` settings):
+
+| Table | Removed | After |
+|---|---|---|
+| `*.outbox` | published rows (a waiting row is never removed) | 7 days |
+| `*.inbox` | handled messages; must outlive a dead letter (below) | 30 days |
+| `idempotency.requests` | completed keys | 24 hours |
+| `idempotency.requests` | keys whose request never finished (its process died) | 10 minutes |
+| `identity.sessions` | sessions ended by expiry or revocation, with their refresh tokens | 30 days |
+| dead letter queues | messages nobody sent back (`MessageConsumers:DeadLetterRetention`, the queue's message TTL) | 14 days |
+
+`audit.records` and notifications are never removed. A key given back after 10 minutes lets a retry run its request again: if the request had moved money before its process died, the retry moves it again; each key given back is logged as a warning.
+
 ### Rate limits
 
 Counted in Valkey (Redis protocol, BSD-licensed server), so every instance of the API counts against the same limit. Each check is one Lua script, run by Valkey as a single step and on Valkey's clock. A refused request gets `429` with `Retry-After` and `errorCode: "rate_limited"`.

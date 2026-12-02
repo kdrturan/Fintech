@@ -10,7 +10,7 @@ namespace Banking.IntegrationTests;
 
 /// <summary>
 /// The real API, in memory, on a database of its own. Used as a class fixture: one per test class.
-/// The background loops (recovery job, outbox relay, consumer subscriptions, audit verification) are off; tests run a round themselves when they need one.
+/// The background loops (recovery job, outbox relay, consumer subscriptions, audit verification, cleanup) are off; tests run a round themselves when they need one.
 /// It publishes to a RabbitMQ exchange of its own, so classes do not see each other's messages, and keeps its rate limit
 /// counters under a Valkey key prefix of its own. Rate limits are off: tests send more requests in a second than a
 /// customer would; <see cref="RateLimitingTests"/> turns them on.
@@ -132,6 +132,7 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
         builder.UseSetting("AuditVerification:Enabled", "false");
         builder.UseSetting("OutboxRelay:Enabled", "false");
         builder.UseSetting("MessageConsumers:Enabled", "false");
+        builder.UseSetting("Cleanup:Enabled", "false");
         builder.UseSetting("ConnectionStrings:RabbitMq", rabbitMq.ConnectionString);
         builder.UseSetting("RabbitMq:Exchange", Exchange);
         builder.UseSetting("ConnectionStrings:Valkey", ValkeyConnectionString);

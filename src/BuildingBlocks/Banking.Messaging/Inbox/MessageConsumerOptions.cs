@@ -21,4 +21,10 @@ public sealed class MessageConsumerOptions
 
     /// <summary>How long a consumer waits before subscribing again after its channel or connection was lost.</summary>
     public TimeSpan RetryInterval { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// How long a message waits in a dead letter queue for a person before the broker drops it (faz-5-kararlar §8).
+    /// Part of the queue's declaration: changing it for an existing queue needs the queue deleted first, or a policy.
+    /// </summary>
+    public TimeSpan DeadLetterRetention { get; set; } = TimeSpan.FromDays(14);
 }

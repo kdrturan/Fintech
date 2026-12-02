@@ -1,3 +1,4 @@
+using Banking.SharedKernel.Cleanup;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -13,6 +14,8 @@ public static class IdempotencyModule
 
         services.AddScoped<IdempotencyStore>();
         services.AddScoped<IdempotencyFilter>();
+        services.AddScoped<ICleanupJob, CompletedIdempotencyKeys>();
+        services.AddScoped<ICleanupJob, AbandonedIdempotencyKeys>();
 
         return services;
     }

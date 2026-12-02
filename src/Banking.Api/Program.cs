@@ -9,6 +9,7 @@ using Banking.Modules.Notifications.Presentation;
 using Banking.Modules.Transfers.Infrastructure;
 using Banking.Modules.Transfers.Presentation;
 using Banking.Web.Authentication;
+using Banking.Web.Cleanup;
 using Banking.Web.Errors;
 using Banking.Web.Health;
 using Banking.Web.Idempotency;
@@ -75,6 +76,9 @@ builder.Services.AddLedgerModule(connectionString);
 builder.Services.AddTransfersModule(connectionString, builder.Configuration);
 builder.Services.AddNotificationsModule(connectionString);
 builder.Services.AddAuditModule(connectionString, builder.Configuration);
+
+// Rows past their retention, removed in batches by each module's own jobs (faz-5-kararlar §8).
+builder.Services.AddBankingCleanup(builder.Configuration);
 
 var app = builder.Build();
 
