@@ -30,6 +30,15 @@ internal sealed class RabbitMqOutboxPublisher<TContext>(
         ArgumentNullException.ThrowIfNull(message);
 
         var channel = await GetChannelAsync(cancellationToken);
+
+        // The span lives until the broker has confirmed, so it measures the publishing; the consumer continues from it.
+        using var activity = MessagingTelemetry.StartPublish(message, options.Value.Exchange);
+        var headers = new Dictionary<string, object?> { [RabbitMqTopology.OccurredAtHeader] = message.OccurredAt.ToUnixTimeMilliseconds() };
+        if (activity is not null)
+        {
+            headers[MessagingTelemetry.TraceParentHeader] = activity.Id;
+        }
+
         var properties = new BasicProperties
         {
             // Consumers recognise a message they have already handled by this id.
@@ -40,18 +49,26 @@ internal sealed class RabbitMqOutboxPublisher<TContext>(
             // Written to disk by the broker, so a broker restart does not lose it.
             Persistent = true,
             Timestamp = new AmqpTimestamp(message.OccurredAt.ToUnixTimeSeconds()),
-            Headers = new Dictionary<string, object?> { [RabbitMqTopology.OccurredAtHeader] = message.OccurredAt.ToUnixTimeMilliseconds() },
+            Headers = headers,
         };
 
         // Mandatory: a message that reaches no queue is returned as an error instead of vanishing. The alternate exchange
         // (RabbitMqTopology) normally catches it first.
-        await channel.BasicPublishAsync(
-            options.Value.Exchange,
-            routingKey: message.Type,
-            mandatory: true,
-            basicProperties: properties,
-            body: Encoding.UTF8.GetBytes(message.Payload),
-            cancellationToken: cancellationToken);
+        try
+        {
+            await channel.BasicPublishAsync(
+                options.Value.Exchange,
+                routingKey: message.Type,
+                mandatory: true,
+                basicProperties: properties,
+                body: Encoding.UTF8.GetBytes(message.Payload),
+                cancellationToken: cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            MessagingTelemetry.Failed(activity, exception);
+            throw;
+        }
     }
 
     public async ValueTask DisposeAsync()

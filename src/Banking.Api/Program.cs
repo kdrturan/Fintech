@@ -13,6 +13,7 @@ using Banking.Web.Errors;
 using Banking.Web.Health;
 using Banking.Web.Idempotency;
 using Banking.Web.Logging;
+using Banking.Web.Telemetry;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -20,6 +21,9 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Serilog under ILogger: personal data masked, JSON or readable console, OTLP when an endpoint is configured.
 builder.Services.AddBankingLogging();
+
+// Traces and metrics, OTLP to the same place. The messaging's spans carry a trace across the outbox and the broker.
+builder.AddBankingTelemetry(MessagingTelemetry.SourceName);
 
 // One clock for the whole application; tests can replace it.
 builder.Services.AddSingleton(TimeProvider.System);

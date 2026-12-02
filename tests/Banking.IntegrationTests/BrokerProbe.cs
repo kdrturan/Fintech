@@ -65,7 +65,13 @@ public sealed class BrokerProbe : IAsyncDisposable
     /// Publishes a message as another module's relay would, with confirms, so it is in its queues when this returns.
     /// Tests use it for what the outbox never writes: the same message twice, a broken payload, a message without an id.
     /// </summary>
-    public static async Task PublishAsync(string connectionString, string exchange, string routingKey, string body, string? messageId)
+    public static async Task PublishAsync(
+        string connectionString,
+        string exchange,
+        string routingKey,
+        string body,
+        string? messageId,
+        IDictionary<string, object?>? headers = null)
     {
         var cancellation = TestContext.Current.CancellationToken;
         await using var connection = await new ConnectionFactory { Uri = new Uri(connectionString) }.CreateConnectionAsync(cancellation);
@@ -74,7 +80,7 @@ public sealed class BrokerProbe : IAsyncDisposable
             cancellation);
         await RabbitMqTopology.DeclareAsync(channel, exchange, cancellation);
 
-        var properties = new BasicProperties { MessageId = messageId, Type = routingKey, ContentType = "application/json", Persistent = true };
+        var properties = new BasicProperties { MessageId = messageId, Type = routingKey, ContentType = "application/json", Persistent = true, Headers = headers };
         await channel.BasicPublishAsync(exchange, routingKey, mandatory: true, properties, Encoding.UTF8.GetBytes(body), cancellation);
     }
 

@@ -33,6 +33,12 @@ public sealed class OutboxMessage
     /// <summary>Null until the broker has confirmed the message.</summary>
     public DateTimeOffset? PublishedAt { get; private set; }
 
+    /// <summary>
+    /// The trace the change was made in, as a W3C <c>traceparent</c>, such as the request's; null when it was made
+    /// outside any trace. The relay continues this trace when it publishes (<see cref="MessagingTelemetry"/>).
+    /// </summary>
+    public string? TraceParent { get; private set; }
+
     /// <param name="type">The event's stable name. Never the CLR type name: that changes when code is renamed.</param>
     /// <param name="payload">The event, a contract of primitives only.</param>
     public static OutboxMessage Create<TEvent>(string type, TEvent payload)
@@ -41,7 +47,11 @@ public sealed class OutboxMessage
         ArgumentException.ThrowIfNullOrWhiteSpace(type);
 
         // Version 7: ids grow with time, so the relay can take the oldest first by id alone.
-        return new OutboxMessage(Guid.CreateVersion7(), type, JsonSerializer.Serialize(payload, JsonOptions));
+        return new OutboxMessage(Guid.CreateVersion7(), type, JsonSerializer.Serialize(payload, JsonOptions))
+        {
+            // Created while the change is being saved, so this is the trace of the code that made the change.
+            TraceParent = MessagingTelemetry.CurrentTraceParent(),
+        };
     }
 
     /// <summary>The broker has confirmed the message. Only the relay calls this; the first time stands.</summary>

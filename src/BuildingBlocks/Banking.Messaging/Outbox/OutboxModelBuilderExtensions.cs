@@ -23,6 +23,9 @@ public static class OutboxModelBuilderExtensions
             message.Property(row => row.Payload).HasColumnType("jsonb");
             message.Property(row => row.OccurredAt).HasDefaultValueSql("now()");
 
+            // Version 00 of the format is 55 characters; later versions may add fields at the end.
+            message.Property(row => row.TraceParent).HasMaxLength(128);
+
             // The relay only ever looks for what is still waiting. Published rows stay out of this index.
             message.HasIndex(row => row.Id)
                 .HasDatabaseName("ix_outbox_unpublished")

@@ -70,7 +70,7 @@ src/
   Banking.Api/                    host and composition root
   BuildingBlocks/
     Banking.SharedKernel/         Money, Currency, Result, Error
-    Banking.Web/                  problem details, JWT validation, Idempotency-Key filter and store, health checks, logging
+    Banking.Web/                  problem details, JWT validation, Idempotency-Key filter and store, health checks, logging, traces and metrics
     Banking.Messaging/            outbox and relay, inbox and consumers, RabbitMQ topology
   Modules/
     Identity/                     Domain / Application / Infrastructure / Contracts / Presentation
@@ -124,6 +124,8 @@ dotnet run --project src/Banking.Api
 The API listens on `http://localhost:5104`. Liveness: `GET /health` or `/health/live` (no dependencies). Readiness: `GET /health/ready` (503 without PostgreSQL; `Degraded` but still 200 without RabbitMQ, since requests do not need it).
 
 Logs go to the console (readable lines in Development, one JSON object per line elsewhere) and, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, over OTLP as well. `dotnet run` sets it to the Aspire Dashboard of `docker compose` (`launchSettings.json`): open `http://localhost:18888` and look under Structured logs. Each request is one event with its route, status, duration, user id and trace id; e-mail addresses are masked and secrets removed before any log leaves the process. Levels are set under `Serilog:MinimumLevel` in `appsettings.json`.
+
+Traces and metrics go the same way, with the OpenTelemetry SDK, under the same service: look under Traces and Metrics. A trace follows an event across the outbox and the broker: the outbox row keeps the request's `traceparent`, the relay publishes as its child and puts its own span into the message's headers, and each consumer continues from there, so `POST /accounts`, the publishing a second later and the Audit consumer's work are one trace. Health probes are not traced, nor are database commands made for no request or message (the relays' polling).
 
 The OpenAPI document is served at `/openapi/v1.json` in Development. `src/Banking.Api/Banking.Api.http` contains ready-to-send requests: register, sign in, then paste the access token into `@token`.
 

@@ -29,6 +29,12 @@ public static class BankingLogging
 {
     public const string ServiceName = "banking-api";
 
+    /// <summary>
+    /// This process, among the instances of the service. The logs (Serilog's sink) and the traces and metrics (the
+    /// OpenTelemetry SDK) must say the same, or a receiver shows them as two instances: the SDK makes one up by itself.
+    /// </summary>
+    public static string ServiceInstanceId { get; } = Guid.NewGuid().ToString();
+
     /// <summary>The standard OpenTelemetry setting; the OpenTelemetry SDK reads the same one.</summary>
     public const string OtlpEndpointKey = "OTEL_EXPORTER_OTLP_ENDPOINT";
 
@@ -69,6 +75,7 @@ public static class BankingLogging
                         options =>
                         {
                             options.ResourceAttributes["service.name"] = ServiceName;
+                            options.ResourceAttributes["service.instance.id"] = ServiceInstanceId;
                             options.ResourceAttributes["deployment.environment.name"] = environment.EnvironmentName;
                         },
                         // OTEL_EXPORTER_OTLP_ENDPOINT, _PROTOCOL, _HEADERS, OTEL_SERVICE_NAME and the rest, from the

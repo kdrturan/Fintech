@@ -92,9 +92,13 @@ public sealed class RabbitMqConsumer<TContext>(
         ReadOnlyMemory<byte> body,
         CancellationToken cancellationToken)
     {
+        // Everything below, the inbox and the handler's database work included, is part of the publisher's trace.
+        using var activity = MessagingTelemetry.StartProcess(properties, Queue);
+
         // Without an id a second delivery could not be told apart from the first: never handle such a message.
         if (!Guid.TryParse(properties.MessageId, out var id))
         {
+            MessagingTelemetry.Failed(activity, "missing message id");
             ConsumerLog.Unreadable(logger, Queue, properties.MessageId, properties.Type, exception: null);
             await channel.BasicRejectAsync(deliveryTag, requeue: false, cancellationToken);
             return;
@@ -120,12 +124,15 @@ public sealed class RabbitMqConsumer<TContext>(
         }
         catch (UnreadableMessageException exception)
         {
+            MessagingTelemetry.Failed(activity, exception);
+
             // Rejected without requeue: the queue dead-letters it at once instead of handing it out again.
             ConsumerLog.Unreadable(logger, Queue, properties.MessageId, message.Type, exception);
             await channel.BasicRejectAsync(deliveryTag, requeue: false, cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            MessagingTelemetry.Failed(activity, exception);
             ConsumerLog.HandlingFailed(logger, Queue, message.Id, message.Type, exception);
 
             // Back to the queue, to be tried again, but not at once: retried within milliseconds, five tries would be
