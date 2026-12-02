@@ -201,7 +201,7 @@ public sealed class MessageConsumerTests(BankingApiFactory api) : IClassFixture<
         Behavior.Deliveries.Count(delivery => delivery == hopeless).ShouldBe(RabbitMqTopology.MaxDeliveries);
         (await HandledAsync()).Count(row => row.MessageId == fine).ShouldBe(1);   // not stuck behind the hopeless one
 
-        var dead = OnlyThese(await DeadLettersAsync(), hopeless).ShouldHaveSingleItem();
+        var dead = OnlyThese(await DeadLettersAsync(hopeless), hopeless).ShouldHaveSingleItem();
         Header(dead, "x-first-death-reason").ShouldBe("delivery_limit");
         Encoding.UTF8.GetString(dead.Body.Span).ShouldBe(hopelessBody);
     }
@@ -217,7 +217,7 @@ public sealed class MessageConsumerTests(BankingApiFactory api) : IClassFixture<
 
         Behavior.Deliveries.Count(delivery => delivery == id).ShouldBe(1);   // not tried again
         (await InboxAsync(id)).ShouldBeEmpty();
-        Header(OnlyThese(await DeadLettersAsync(), id).ShouldHaveSingleItem(), "x-first-death-reason").ShouldBe("rejected");
+        Header(OnlyThese(await DeadLettersAsync(id), id).ShouldHaveSingleItem(), "x-first-death-reason").ShouldBe("rejected");
     }
 
     [Fact]
@@ -231,7 +231,7 @@ public sealed class MessageConsumerTests(BankingApiFactory api) : IClassFixture<
         (await ConsumeAsync()).ShouldBeFalse();
 
         Behavior.Deliveries.ShouldBeEmpty();
-        var dead = (await DeadLettersAsync()).ShouldHaveSingleItem();
+        var dead = (await DeadLettersAsync(message => message.BasicProperties.MessageId is null)).ShouldHaveSingleItem();
         dead.BasicProperties.MessageId.ShouldBeNull();
         Header(dead, "x-first-death-reason").ShouldBe("rejected");
     }
@@ -335,10 +335,14 @@ public sealed class MessageConsumerTests(BankingApiFactory api) : IClassFixture<
             .ExecuteDeleteAsync(Cancellation);
     }
 
-    private async Task<List<BasicGetResult>> DeadLettersAsync()
+    private Task<List<BasicGetResult>> DeadLettersAsync(Guid messageId) =>
+        DeadLettersAsync(message => message.BasicProperties.MessageId == messageId.ToString());
+
+    /// <summary>Everything in the dead letter queue, once a message <paramref name="expected"/> describes is among it.</summary>
+    private async Task<List<BasicGetResult>> DeadLettersAsync(Func<BasicGetResult, bool> expected)
     {
         await using var dead = await BrokerProbe.ReadQueueAsync(api.RabbitMqConnectionString, api.Exchange, DeadLetterQueue);
-        return await dead.DrainAsync();
+        return await dead.DrainUntilAsync(taken => taken.Any(expected));
     }
 
     private static List<BasicGetResult> OnlyThese(List<BasicGetResult> messages, Guid messageId) =>

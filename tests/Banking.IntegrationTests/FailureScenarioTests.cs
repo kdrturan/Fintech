@@ -303,7 +303,8 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
     {
         var queue = RabbitMqTopology.DeadLetterQueueName(RabbitMqTopology.QueueName(api.Exchange, consumer));
         await using var dead = await BrokerProbe.ReadQueueAsync(api.RabbitMqConnectionString, api.Exchange, queue);
-        return [.. (await dead.DrainAsync()).Where(message => message.BasicProperties.MessageId == messageId.ToString())];
+        var taken = await dead.DrainUntilAsync(messages => messages.Any(message => message.BasicProperties.MessageId == messageId.ToString()));
+        return [.. taken.Where(message => message.BasicProperties.MessageId == messageId.ToString())];
     }
 
     private static string? Header(BasicGetResult message, string key) =>

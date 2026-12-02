@@ -109,6 +109,29 @@ public sealed class BrokerProbe : IAsyncDisposable
     }
 
     /// <summary>Takes every message waiting in the queue, in the order the broker holds them.</summary>
+    /// <summary>
+    /// Takes messages until <paramref name="until"/> holds for all taken so far, or five seconds pass; returns them all.
+    /// For a dead letter queue: a consumer's reject returns before the queue has moved the message there (measured:
+    /// right after the reject the dead letter queue was still empty in 57 of 100 tries), so one look can come too early.
+    /// Not needed after a publish with confirms, which return only once the message is in its queues.
+    /// </summary>
+    public async Task<List<BasicGetResult>> DrainUntilAsync(Func<IReadOnlyList<BasicGetResult>, bool> until)
+    {
+        ArgumentNullException.ThrowIfNull(until);
+        var taken = new List<BasicGetResult>();
+        var giveUp = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(5);
+        while (true)
+        {
+            taken.AddRange(await DrainAsync());
+            if (until(taken) || DateTimeOffset.UtcNow > giveUp)
+            {
+                return taken;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(50), TestContext.Current.CancellationToken);
+        }
+    }
+
     public async Task<List<BasicGetResult>> DrainAsync()
     {
         var messages = new List<BasicGetResult>();
