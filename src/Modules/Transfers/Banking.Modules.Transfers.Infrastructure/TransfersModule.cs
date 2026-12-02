@@ -23,6 +23,7 @@ public static class TransfersModule
             .UseSnakeCaseNamingConvention());
 
         services.AddScoped<ITransferRepository, TransferRepository>();
+        services.AddSingleton<TransferMetrics>();
 
         services.AddOptions<TransferRecoveryOptions>()
             .Bind(configuration.GetSection(TransferRecoveryOptions.SectionName))

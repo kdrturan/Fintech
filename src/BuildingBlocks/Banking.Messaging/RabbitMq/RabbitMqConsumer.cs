@@ -20,6 +20,7 @@ public sealed class RabbitMqConsumer<TContext>(
     [FromKeyedServices(RabbitMqConnection.Consuming)] RabbitMqConnection connection,
     IServiceScopeFactory scopes,
     ConsumerSettings<TContext> consumer,
+    MessagingMetrics metrics,
     IOptions<RabbitMqOptions> rabbit,
     IOptions<MessageConsumerOptions> options,
     TimeProvider time,
@@ -101,6 +102,7 @@ public sealed class RabbitMqConsumer<TContext>(
             MessagingTelemetry.Failed(activity, "missing message id");
             ConsumerLog.Unreadable(logger, Queue, properties.MessageId, properties.Type, exception: null);
             await channel.BasicRejectAsync(deliveryTag, requeue: false, cancellationToken);
+            metrics.DeadLetteredMessage(consumer.Name, MessagingMetrics.MissingMessageId);
             return;
         }
 
@@ -129,6 +131,7 @@ public sealed class RabbitMqConsumer<TContext>(
             // Rejected without requeue: the queue dead-letters it at once instead of handing it out again.
             ConsumerLog.Unreadable(logger, Queue, properties.MessageId, message.Type, exception);
             await channel.BasicRejectAsync(deliveryTag, requeue: false, cancellationToken);
+            metrics.DeadLetteredMessage(consumer.Name, exception.GetType().Name);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -138,7 +141,8 @@ public sealed class RabbitMqConsumer<TContext>(
             // Back to the queue, to be tried again, but not at once: retried within milliseconds, five tries would be
             // used up before a restarting database is back.
             var returns = DeliveryCount(properties);
-            if (returns + 1 < RabbitMqTopology.MaxDeliveries)
+            var last = returns + 1 >= RabbitMqTopology.MaxDeliveries;
+            if (!last)
             {
                 await Task.Delay(options.Value.RetryDelay * Math.Pow(2, returns), time, cancellationToken);
             }
@@ -146,6 +150,10 @@ public sealed class RabbitMqConsumer<TContext>(
             // Reject, not nack: RabbitMQ 4 counts a reject with requeue towards the delivery limit, a nack with requeue
             // not at all (measured), and the message would come back forever. After the limit the queue dead-letters it.
             await channel.BasicRejectAsync(deliveryTag, requeue: true, cancellationToken);
+            if (last)
+            {
+                metrics.DeadLetteredMessage(consumer.Name, MessagingMetrics.DeliveryLimit);
+            }
         }
     }
 

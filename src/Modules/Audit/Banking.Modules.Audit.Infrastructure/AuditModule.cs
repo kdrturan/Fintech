@@ -32,6 +32,7 @@ public static class AuditModule
 
         services.Configure<AuditVerificationOptions>(configuration.GetSection(AuditVerificationOptions.SectionName));
         services.AddScoped<AuditChainVerifier>();
+        services.AddSingleton<AuditMetrics>();
         services.AddHostedService<AuditVerificationService>();
 
         // Every event of every module, including ones no module publishes yet.

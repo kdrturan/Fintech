@@ -35,6 +35,8 @@
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.12" />
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.15.0" />
     <PackageVersion Include="Testcontainers.RabbitMq" Version="4.15.0" />
+    <!-- MetricCollector: reads a host's own meters, so tests running side by side do not see each other's numbers. -->
+    <PackageVersion Include="Microsoft.Extensions.Diagnostics.Testing" Version="10.11.1" />
   </ItemGroup>
 
   <ItemGroup Label="Logging">

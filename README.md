@@ -127,6 +127,17 @@ Logs go to the console (readable lines in Development, one JSON object per line 
 
 Traces and metrics go the same way, with the OpenTelemetry SDK, under the same service: look under Traces and Metrics. A trace follows an event across the outbox and the broker: the outbox row keeps the request's `traceparent`, the relay publishes as its child and puts its own span into the message's headers, and each consumer continues from there, so `POST /accounts`, the publishing a second later and the Audit consumer's work are one trace. Health probes are not traced, nor are database commands made for no request or message (the relays' polling).
 
+Besides what ASP.NET Core, Npgsql and the runtime measure, the bank has metrics of its own, all under `Banking.*`:
+
+| Metric | What it tells |
+|---|---|
+| `banking.transfers` (`banking.transfer.status`, `error.type`) | Transfers that reached a final status, counted once when it is stored, by the request or the recovery job |
+| `banking.outbox.oldest_waiting_age` (`banking.module`) | Seconds the oldest unpublished event of a module has waited; grows while the broker is down or a relay is stuck |
+| `banking.consumer.dead_lettered` (`banking.consumer`, `error.type`) | Messages a consumer set aside in its dead letter queue |
+| `banking.audit.chain_intact` | 1 if the last verification found the audit chain intact, 0 if not; no value before the first one or after one that failed |
+
+Tags never carry an account, a user or a message id.
+
 The OpenAPI document is served at `/openapi/v1.json` in Development. `src/Banking.Api/Banking.Api.http` contains ready-to-send requests: register, sign in, then paste the access token into `@token`.
 
 ## API

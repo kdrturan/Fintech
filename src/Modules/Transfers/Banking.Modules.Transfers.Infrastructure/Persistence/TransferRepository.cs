@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Banking.Modules.Transfers.Infrastructure.Persistence;
 
-internal sealed class TransferRepository(TransfersDbContext db) : ITransferRepository
+internal sealed class TransferRepository(TransfersDbContext db, TransferMetrics metrics) : ITransferRepository
 {
     public async Task AddAsync(Transfer transfer, CancellationToken cancellationToken)
     {
@@ -29,6 +29,9 @@ internal sealed class TransferRepository(TransfersDbContext db) : ITransferRepos
         try
         {
             await db.SaveChangesAsync(cancellationToken);
+
+            // The request's outcome is stored. Had the recovery job stored one first, the save fails below and the job counts it.
+            metrics.Stored(transfer);
             return true;
         }
         catch (DbUpdateConcurrencyException)

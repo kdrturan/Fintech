@@ -8,5 +8,6 @@
     <PackageReference Include="Testcontainers.RabbitMq" />
     <PackageReference Include="Npgsql" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.Testing" />
   </ItemGroup>
 </Project>

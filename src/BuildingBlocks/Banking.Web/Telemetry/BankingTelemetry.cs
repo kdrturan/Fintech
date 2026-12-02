@@ -14,8 +14,8 @@ namespace Banking.Web.Telemetry;
 /// Traces and metrics with the OpenTelemetry SDK. Logs are not here: Serilog sends them (<see cref="BankingLogging"/>),
 /// to the same place, under the same service name, and every log event carries the trace id of the span it was written in.
 /// <list type="bullet">
-/// <item>Traces: every request, every database command made for one, and the messaging spans passed in as sources.</item>
-/// <item>Metrics: what ASP.NET Core, the runtime and Npgsql measure already.</item>
+/// <item>Traces: every request, every database command made for one, and our own spans (the messaging's).</item>
+/// <item>Metrics: what ASP.NET Core, the runtime and Npgsql measure already, and our own (transfers, outbox, consumers, audit).</item>
 /// <item>Exported over OTLP when <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> is set, as the logs are.</item>
 /// </list>
 /// </summary>
@@ -27,9 +27,13 @@ public static class BankingTelemetry
     /// <summary>The runtime's own metrics (GC, threads, exceptions), built into .NET 9 and later.</summary>
     public const string RuntimeMeter = "System.Runtime";
 
-    /// <param name="builder">The application's builder.</param>
-    /// <param name="sources">Further activity sources to record, such as the messaging's.</param>
-    public static IHostApplicationBuilder AddBankingTelemetry(this IHostApplicationBuilder builder, params string[] sources)
+    /// <summary>
+    /// Every activity source and meter of ours: Banking.Messaging, Banking.Transfers, Banking.Audit, and whatever a new
+    /// module adds under the same prefix. One wildcard, so this project need not know the modules.
+    /// </summary>
+    public const string OwnSources = "Banking.*";
+
+    public static IHostApplicationBuilder AddBankingTelemetry(this IHostApplicationBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
 
@@ -41,10 +45,10 @@ public static class BankingTelemetry
                 .SetSampler(new ParentBasedSampler(new KeepWorkNotLoneCommands()))
                 .AddAspNetCoreInstrumentation(options => options.Filter = context => !IsHealthProbe(context))
                 .AddSource(NpgsqlSource)
-                .AddSource(sources))
+                .AddSource(OwnSources))
             .WithMetrics(metrics => metrics
                 .AddAspNetCoreInstrumentation()
-                .AddMeter(RuntimeMeter, NpgsqlSource));
+                .AddMeter(RuntimeMeter, NpgsqlSource, OwnSources));
 
         // The exporter reads the endpoint, the protocol and the headers from the same OTEL_* settings as Serilog's sink.
         if (!string.IsNullOrWhiteSpace(builder.Configuration[BankingLogging.OtlpEndpointKey]))

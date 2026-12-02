@@ -15,6 +15,7 @@ namespace Banking.Modules.Transfers.Infrastructure.Recovery;
 public sealed class StuckTransferRecovery(
     TransfersDbContext db,
     ILedgerApi ledger,
+    TransferMetrics metrics,
     IOptions<TransferRecoveryOptions> options,
     TimeProvider time)
 {
@@ -52,6 +53,8 @@ public sealed class StuckTransferRecovery(
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
+        // After the commit, not the save: a transaction rolled back after its save stored nothing.
+        stuck.ForEach(metrics.Stored);
         return stuck.Count;
     }
 }

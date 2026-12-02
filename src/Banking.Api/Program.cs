@@ -23,7 +23,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddBankingLogging();
 
 // Traces and metrics, OTLP to the same place. The messaging's spans carry a trace across the outbox and the broker.
-builder.AddBankingTelemetry(MessagingTelemetry.SourceName);
+builder.AddBankingTelemetry();
 
 // One clock for the whole application; tests can replace it.
 builder.Services.AddSingleton(TimeProvider.System);

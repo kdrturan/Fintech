@@ -45,6 +45,8 @@ public static class MessagingModule
         services.AddKeyedSingleton(RabbitMqConnection.Consuming, (provider, _) =>
             new RabbitMqConnection(provider.GetRequiredService<IOptions<RabbitMqOptions>>(), RabbitMqConnection.Consuming));
 
+        services.AddSingleton<MessagingMetrics>();
+
         // Part of readiness, but only as degraded: requests do not need the broker.
         services.AddHealthChecks().AddCheck<RabbitMqHealthCheck>("rabbitmq", HealthStatus.Degraded, [ReadinessTag], TimeSpan.FromSeconds(3));
 

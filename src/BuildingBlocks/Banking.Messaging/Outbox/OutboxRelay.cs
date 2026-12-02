@@ -1,5 +1,6 @@
 using System.Runtime.ExceptionServices;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Options;
 
 namespace Banking.Messaging.Outbox;
@@ -57,16 +58,32 @@ public sealed class OutboxRelay<TContext>(
         return waiting.Count(message => message.PublishedAt is not null);
     }
 
+    /// <summary>The module the outbox belongs to, by its schema: <c>ledger</c>, <c>identity</c>, <c>transfers</c>.</summary>
+    public string Module => OutboxEntity().GetSchema() ?? typeof(TContext).Name;
+
+    /// <summary>
+    /// When the oldest message still waiting happened; null if none waits. Ids grow with time, so the first by id is the
+    /// oldest, and the partial index on unpublished ids finds it without reading the published rows.
+    /// </summary>
+    public Task<DateTimeOffset?> OldestWaitingAsync(CancellationToken cancellationToken) =>
+        db.Set<OutboxMessage>()
+            .Where(message => message.PublishedAt == null)
+            .OrderBy(message => message.Id)
+            .Select(message => (DateTimeOffset?)message.OccurredAt)
+            .FirstOrDefaultAsync(cancellationToken);
+
     /// <summary>
     /// The table name comes from the context's own model, so every module's relay reads its own schema's outbox. It is
     /// not user input; the batch size is passed as a parameter.
     /// </summary>
     private string SelectWaiting()
     {
-        var outbox = db.Model.FindEntityType(typeof(OutboxMessage))
-            ?? throw new InvalidOperationException($"{typeof(TContext).Name} has no outbox. Call modelBuilder.AddOutbox().");
-
+        var outbox = OutboxEntity();
         return $"SELECT * FROM \"{outbox.GetSchema()}\".\"{outbox.GetTableName()}\" "
             + "WHERE published_at IS NULL ORDER BY id LIMIT {0} FOR UPDATE SKIP LOCKED";
     }
+
+    private IEntityType OutboxEntity() =>
+        db.Model.FindEntityType(typeof(OutboxMessage))
+            ?? throw new InvalidOperationException($"{typeof(TContext).Name} has no outbox. Call modelBuilder.AddOutbox().");
 }
