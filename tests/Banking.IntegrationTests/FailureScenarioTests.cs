@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
+using Banking.Messaging.Operations;
 using Banking.Messaging.Outbox;
 using Banking.Messaging.RabbitMq;
 using Banking.Modules.Audit.Domain;
@@ -199,8 +200,6 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
         // Notifications tried five times, then the queue set the message aside. Not told, but not lost: it waits for a person.
         (await TextsAboutAsync(_ahmet.Http, account.Id)).ShouldBeEmpty();
         var credited = await LedgerMessageAsync(AccountCredited.EventType, account.Id);
-        Header((await DeadLettersAsync(NotificationsModule.ConsumerName, credited)).ShouldHaveSingleItem(), "x-first-death-reason")
-            .ShouldBe("delivery_limit");
 
         // Back on its feet, the consumer takes the next event as usual: one broken message did not stop it for good.
         using (var again = await _ahmet.DepositAsync(account.Id, 5m))
@@ -210,6 +209,22 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
 
         await DeliverAsync();
         (await TextsAboutAsync(_ahmet.Http, account.Id)).ShouldBe([$"{Notification.Mask(account.Id)} ile biten hesabınıza 5,00 TRY geldi."]);
+
+        // The person (5.8): the cause is fixed, the dead letter goes back to Notifications alone, and the customer is told
+        // about the deposit after all. Audit, which had it all along, does not get it a second time.
+        await using (var connection = await new ConnectionFactory { Uri = new Uri(api.RabbitMqConnectionString) }.CreateConnectionAsync(Cancellation))
+        {
+            (await DeadLetterReplay.ReplayAsync(connection, api.Exchange, NotificationsModule.ConsumerName, credited, Cancellation)).ShouldBe(1);
+        }
+
+        await DeliverAsync();
+        // Newest first: the deposit of 250 is told last, after the one of 5.
+        (await TextsAboutAsync(_ahmet.Http, account.Id)).ShouldBe(
+        [
+            $"{Notification.Mask(account.Id)} ile biten hesabınıza 250,00 TRY geldi.",
+            $"{Notification.Mask(account.Id)} ile biten hesabınıza 5,00 TRY geldi.",
+        ]);
+        (await AuditAsync(record => record.Subject == AuditSubject.Account(account.Id) && record.EventType == CashDeposited.EventType)).Count.ShouldBe(2);
     }
 
     /// <summary>Publishes what every module's outbox holds, then lets both consumers take everything waiting for them.</summary>

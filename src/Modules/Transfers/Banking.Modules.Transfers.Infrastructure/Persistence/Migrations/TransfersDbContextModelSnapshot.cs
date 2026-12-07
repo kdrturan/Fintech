@@ -30,6 +30,23 @@ namespace Banking.Modules.Transfers.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<DateTimeOffset?>("FailedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("failed_at");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("last_error");
+
+                    b.Property<DateTimeOffset?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at");
+
                     b.Property<DateTimeOffset>("OccurredAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -61,7 +78,7 @@ namespace Banking.Modules.Transfers.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Id")
                         .HasDatabaseName("ix_outbox_unpublished")
-                        .HasFilter("published_at IS NULL");
+                        .HasFilter("published_at IS NULL AND failed_at IS NULL");
 
                     b.ToTable("outbox", "transfers");
                 });
@@ -86,6 +103,21 @@ namespace Banking.Modules.Transfers.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)")
                         .HasColumnName("failure_reason");
+
+                    b.Property<int>("RecoveryAttempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("recovery_attempts");
+
+                    b.Property<string>("RecoveryError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("recovery_error");
+
+                    b.Property<DateTimeOffset?>("RecoverySetAsideAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recovery_set_aside_at");
 
                     b.Property<Guid>("RequestedBy")
                         .HasColumnType("uuid")

@@ -204,7 +204,8 @@ public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingA
     public async Task A_message_the_broker_refuses_is_a_failed_publishing_span()
     {
         var spans = new CapturedSpans();
-        await using var host = await StartAsync(spans);
+        // No wait before the next attempt (5.8), so the next round tries the refused message again.
+        await using var host = await StartAsync(spans, builder => builder.UseSetting("OutboxRelay:RetryDelay", "00:00:00"));
         await DeliverAsync(host);
         var (trace, _, header) = CapturedSpans.NewTrace();
         await OpenAccountAsync(host, header);

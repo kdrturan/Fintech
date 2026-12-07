@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Banking.Messaging.Operations;
 using Banking.Messaging.Outbox;
 using Banking.Modules.Transfers.Contracts;
 using Banking.Modules.Transfers.Infrastructure.Persistence;
@@ -135,7 +136,9 @@ public sealed class OutboxRelayTests(BankingApiFactory api) : IClassFixture<Bank
             (await OutboxRowsAsync([transferId])).ShouldHaveSingleItem().PublishedAt.ShouldBeNull();
         }
 
-        // The refusing queue is gone: the next round delivers the message.
+        // The refusing queue is gone. The message would wait five seconds for its next attempt (5.8); given back to the
+        // relay, the next round delivers it.
+        await OutboxRelease.ReleaseAsync(api.ConnectionString, "transfers", null, TestContext.Current.CancellationToken);
         await RunRelayAsync(api);
         (await OutboxRowsAsync([transferId])).ShouldHaveSingleItem().PublishedAt.ShouldNotBeNull();
     }

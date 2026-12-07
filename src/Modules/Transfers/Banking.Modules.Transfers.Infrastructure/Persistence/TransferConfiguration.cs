@@ -11,6 +11,13 @@ internal sealed class TransferConfiguration : IEntityTypeConfiguration<Transfer>
 
     public const string Version = nameof(Version);
 
+    // What the recovery job knows about its own failures (5.8): not the transfer's business, so not in the domain.
+    public const string RecoveryAttempts = nameof(RecoveryAttempts);
+
+    public const string RecoveryError = nameof(RecoveryError);
+
+    public const string RecoverySetAsideAt = nameof(RecoverySetAsideAt);
+
     public void Configure(EntityTypeBuilder<Transfer> builder)
     {
         builder.ToTable("transfers");
@@ -47,6 +54,10 @@ internal sealed class TransferConfiguration : IEntityTypeConfiguration<Transfer>
         // Optimistic concurrency: PostgreSQL's xmin system column changes on every update of the row.
         // A save whose xmin no longer matches fails instead of silently overwriting. See docs/adr/0011.
         builder.Property<uint>(Version).IsRowVersion();
+
+        builder.Property<int>(RecoveryAttempts).HasDefaultValue(0);
+        builder.Property<string?>(RecoveryError).HasMaxLength(1000);
+        builder.Property<DateTimeOffset?>(RecoverySetAsideAt);
 
         // The recovery job looks for old pending transfers.
         builder.HasIndex(transfer => transfer.Status);

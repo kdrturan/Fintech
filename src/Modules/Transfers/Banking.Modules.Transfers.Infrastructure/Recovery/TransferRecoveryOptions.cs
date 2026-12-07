@@ -18,4 +18,7 @@ public sealed class TransferRecoveryOptions
     public TimeSpan StuckAfter { get; set; } = TimeSpan.FromSeconds(30);
 
     public int BatchSize { get; set; } = 20;
+
+    /// <summary>How often finishing a transfer may fail before it is set aside for a person (5.8).</summary>
+    public int MaxAttempts { get; set; } = 5;
 }

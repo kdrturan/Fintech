@@ -39,6 +39,9 @@
     <Project Path="src/Modules/Transfers/Banking.Modules.Transfers.Infrastructure/Banking.Modules.Transfers.Infrastructure.csproj" Id="b94b53b6-9a50-4815-9111-8a78b3ce5e00" />
     <Project Path="src/Modules/Transfers/Banking.Modules.Transfers.Presentation/Banking.Modules.Transfers.Presentation.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Banking.Ops/Banking.Ops.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <File Path="tests/Directory.Build.props" />
     <Project Path="tests/Banking.ArchitectureTests/Banking.ArchitectureTests.csproj" />

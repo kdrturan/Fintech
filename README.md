@@ -158,6 +158,22 @@ Rows that have outlived their use are removed every hour, 1000 at a time, by eac
 
 `audit.records` and notifications are never removed. A key given back after 10 minutes lets a retry run its request again: if the request had moved money before its process died, the retry moves it again; each key given back is logged as a warning.
 
+### When a message cannot get through
+
+- **The outbox:** a message the broker refuses (a nack, or returned) counts an attempt and waits before the next one, 5 seconds doubled each time (`OutboxRelay:RetryDelay`), while the messages behind it go on; after 5 attempts (`OutboxRelay:MaxAttempts`, about 75 seconds) it is set aside. A broker that cannot be reached counts nothing. `banking.outbox.set_aside` shows how many wait for a person, and an error is logged.
+- **The recovery job:** each stuck transfer is finished in a transaction of its own; one that fails 5 times (`TransferRecovery:MaxAttempts`) is set aside (`transfers.transfers.recovery_set_aside_at`) and logged as an error.
+- **A consumer:** a message it gives up on waits in its dead letter queue (see Retention).
+
+Once the cause is fixed, an operator sends them back with `tools/Banking.Ops`, which reads its settings from the environment under the names the API uses (`ConnectionStrings__RabbitMq`, `RabbitMq__Exchange`, `ConnectionStrings__Banking`):
+
+```bash
+dotnet run --project tools/Banking.Ops -- dead-letters replay notifications                # every dead letter of a consumer
+dotnet run --project tools/Banking.Ops -- dead-letters replay notifications --message <id> # or one
+dotnet run --project tools/Banking.Ops -- outbox release ledger [--message <id>]          # refused outbox messages, set aside or waiting
+```
+
+A dead letter goes back to its own consumer's queue only, not to every consumer of the event. A transfer set aside by the recovery job is given back with SQL for now: `UPDATE transfers.transfers SET recovery_attempts = 0, recovery_error = NULL, recovery_set_aside_at = NULL WHERE id = '...'`.
+
 ### Rate limits
 
 Counted in Valkey (Redis protocol, BSD-licensed server), so every instance of the API counts against the same limit. Each check is one Lua script, run by Valkey as a single step and on Valkey's clock. A refused request gets `429` with `Retry-After` and `errorCode: "rate_limited"`.

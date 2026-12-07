@@ -25,6 +25,8 @@ public static class MessagingModule
             .Bind(configuration.GetSection(OutboxRelayOptions.SectionName))
             .Validate(relay => relay.Interval > TimeSpan.Zero, "OutboxRelay:Interval must be positive.")
             .Validate(relay => relay.BatchSize is > 0 and <= OutboxRelayOptions.MaxBatchSize, $"OutboxRelay:BatchSize must be between 1 and {OutboxRelayOptions.MaxBatchSize}.")
+            .Validate(relay => relay.MaxAttempts is > 0 and <= 100, "OutboxRelay:MaxAttempts must be between 1 and 100.")
+            .Validate(relay => relay.RetryDelay >= TimeSpan.Zero && relay.RetryDelay <= TimeSpan.FromHours(1), "OutboxRelay:RetryDelay must be between 0 and 1 hour.")
             .ValidateOnStart();
 
         services.AddOptions<RabbitMqOptions>()

@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="..\..\src\Banking.Api\Banking.Api.csproj" />
+    <ProjectReference Include="..\..\tools\Banking.Ops\Banking.Ops.csproj" />
   </ItemGroup>
 
   <ItemGroup>

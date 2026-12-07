@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Operator commands (faz-5-kararlar §10): run by a person with broker and database rights, never exposed over HTTP. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\BuildingBlocks\Banking.Messaging\Banking.Messaging.csproj" />
+  </ItemGroup>
+
+</Project>

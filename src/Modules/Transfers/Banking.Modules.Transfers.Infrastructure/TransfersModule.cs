@@ -30,6 +30,7 @@ public static class TransfersModule
             .Validate(recovery => recovery.Interval > TimeSpan.Zero, "TransferRecovery:Interval must be positive.")
             .Validate(recovery => recovery.StuckAfter > TimeSpan.Zero, "TransferRecovery:StuckAfter must be positive.")
             .Validate(recovery => recovery.BatchSize is > 0 and <= TransferRecoveryOptions.MaxBatchSize, $"TransferRecovery:BatchSize must be between 1 and {TransferRecoveryOptions.MaxBatchSize}.")
+            .Validate(recovery => recovery.MaxAttempts is > 0 and <= 100, "TransferRecovery:MaxAttempts must be between 1 and 100.")
             .ValidateOnStart();
         services.AddScoped<StuckTransferRecovery>();
         services.AddHostedService<TransferRecoveryService>();

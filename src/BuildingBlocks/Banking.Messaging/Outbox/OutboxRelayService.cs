@@ -54,6 +54,7 @@ internal sealed class OutboxRelayService<TContext>(
             await using var scope = scopes.CreateAsyncScope();
             var relay = scope.ServiceProvider.GetRequiredService<OutboxRelay<TContext>>();
             metrics.OutboxWaiting(relay.Module, await relay.OldestWaitingAsync(stoppingToken));
+            metrics.OutboxSetAside(relay.Module, await relay.SetAsideAsync(stoppingToken));
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

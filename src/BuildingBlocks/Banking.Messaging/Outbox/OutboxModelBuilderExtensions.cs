@@ -25,11 +25,12 @@ public static class OutboxModelBuilderExtensions
 
             // Version 00 of the format is 55 characters; later versions may add fields at the end.
             message.Property(row => row.TraceParent).HasMaxLength(128);
+            message.Property(row => row.LastError).HasMaxLength(OutboxMessage.MaxErrorLength);
 
-            // The relay only ever looks for what is still waiting. Published rows stay out of this index.
+            // The relay only ever looks for what is still waiting. Published rows, and rows set aside, stay out of it.
             message.HasIndex(row => row.Id)
                 .HasDatabaseName("ix_outbox_unpublished")
-                .HasFilter("published_at IS NULL");
+                .HasFilter("published_at IS NULL AND failed_at IS NULL");
         });
 
         return modelBuilder;

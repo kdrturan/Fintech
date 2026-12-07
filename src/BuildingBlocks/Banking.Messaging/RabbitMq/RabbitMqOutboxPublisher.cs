@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Exceptions;
 
 namespace Banking.Messaging.RabbitMq;
 
@@ -63,6 +64,14 @@ internal sealed class RabbitMqOutboxPublisher<TContext>(
                 basicProperties: properties,
                 body: Encoding.UTF8.GetBytes(message.Payload),
                 cancellationToken: cancellationToken);
+        }
+        catch (PublishException exception)
+        {
+            // The broker was there and said no: a nack, or the message came back because no queue took it.
+            MessagingTelemetry.Failed(activity, exception);
+            throw new MessageRefusedException(
+                exception.IsReturn ? "The broker returned the message: no queue took it." : "The broker refused the message (nack).",
+                exception);
         }
         catch (Exception exception)
         {

@@ -21,6 +21,8 @@ public sealed class MessagingMetrics
 
     public const string DeadLettered = "banking.consumer.dead_lettered";
 
+    public const string SetAside = "banking.outbox.set_aside";
+
     /// <summary>The module whose outbox it is, by its schema: <c>ledger</c>, <c>identity</c>, <c>transfers</c>.</summary>
     public const string ModuleTag = "banking.module";
 
@@ -37,6 +39,7 @@ public sealed class MessagingMetrics
     public const string MissingMessageId = "missing_message_id";
 
     private readonly ConcurrentDictionary<string, DateTimeOffset?> _oldestWaiting = new();
+    private readonly ConcurrentDictionary<string, int> _setAside = new();
     private readonly Counter<long> _deadLettered;
     private readonly TimeProvider _time;
 
@@ -57,10 +60,17 @@ public sealed class MessagingMetrics
             ObserveOldestWaiting,
             unit: "s",
             description: "How long the oldest unpublished message of a module's outbox has waited; 0 when none waits.");
+        meter.CreateObservableGauge(
+            SetAside,
+            () => _setAside.Select(pair => new Measurement<int>(pair.Value, new KeyValuePair<string, object?>(ModuleTag, pair.Key))),
+            unit: "{message}",
+            description: "Outbox messages the broker refused too often, set aside for a person. Anything above 0 is an alarm.");
     }
 
     /// <summary>What a relay found after its round: when the oldest message still waiting happened, or null.</summary>
     internal void OutboxWaiting(string module, DateTimeOffset? oldest) => _oldestWaiting[module] = oldest;
+
+    internal void OutboxSetAside(string module, int count) => _setAside[module] = count;
 
     internal void DeadLetteredMessage(string consumer, string reason) =>
         _deadLettered.Add(1, new KeyValuePair<string, object?>(ConsumerTag, consumer), new KeyValuePair<string, object?>(ReasonTag, reason));
