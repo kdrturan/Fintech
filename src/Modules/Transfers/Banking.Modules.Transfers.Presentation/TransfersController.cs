@@ -17,7 +17,8 @@ public sealed class TransfersController(ISender sender) : ControllerBase
 {
     /// <summary>
     /// Moves money and answers with the final status. Requires an <c>Idempotency-Key</c>: a retry with the
-    /// same key gets the first response again instead of a second transfer. See docs/adr/0012.
+    /// same key gets the first response again instead of a second transfer. Once the key is gone, the transfer's id is
+    /// still worked out from it, so a retry gets the same transfer. See docs/adr/0012.
     /// </summary>
     [HttpPost]
     [Idempotent]
@@ -31,6 +32,7 @@ public sealed class TransfersController(ISender sender) : ControllerBase
         ArgumentNullException.ThrowIfNull(request);
 
         var command = new CreateTransferCommand(
+            IdempotentOperation.Id(HttpContext, "transfers.create"),
             User.GetUserId(),
             request.SourceAccountId!.Value,
             request.DestinationAccountId!.Value,

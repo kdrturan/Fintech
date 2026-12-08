@@ -56,9 +56,9 @@ internal sealed class LedgerPoster(LedgerDbContext db) : ILedgerPoster
 
         // Checked after the lock: a concurrent post of the same key that held the lock has committed by now.
         var alreadyPosted = await FindByIdempotencyKeyAsync(entry.IdempotencyKey, cancellationToken);
-        if (alreadyPosted is { } existingId)
+        if (alreadyPosted is not null)
         {
-            return existingId;
+            return Posted(alreadyPosted, entry);
         }
 
         var missing = ids.Select(id => new AccountId(id)).FirstOrDefault(id => !accounts.ContainsKey(id));
@@ -86,21 +86,24 @@ internal sealed class LedgerPoster(LedgerDbContext db) : ILedgerPoster
             // did not order the two. The unique index is the last line of defence.
             await transaction.RollbackAsync(cancellationToken);
             db.ChangeTracker.Clear();
-            return await FindByIdempotencyKeyAsync(entry.IdempotencyKey, cancellationToken)
+            var posted = await FindByIdempotencyKeyAsync(entry.IdempotencyKey, cancellationToken)
                 ?? throw new InvalidOperationException("The idempotency key was reported as a duplicate but cannot be found.", exception);
+            return Posted(posted, entry);
         }
     }
 
-    private async Task<JournalEntryId?> FindByIdempotencyKeyAsync(Guid key, CancellationToken cancellationToken)
-    {
-        var ids = await db.JournalEntries
-            .AsNoTracking()
-            .Where(entry => entry.IdempotencyKey == key)
-            .Select(entry => entry.Id)
-            .ToListAsync(cancellationToken);
+    /// <summary>
+    /// The key was posted before. A retry of the same entry gets that entry; a different entry under the key is refused, as
+    /// a key the API worked out from a client's Idempotency-Key can come back with a different request once the key is gone.
+    /// </summary>
+    private static Result<JournalEntryId> Posted(JournalEntry posted, JournalEntry entry) =>
+        posted.MovesTheSameMoneyAs(entry) ? posted.Id : IdempotencyKeyErrors.Reused;
 
-        return ids.Count == 0 ? null : ids[0];
-    }
+    private Task<JournalEntry?> FindByIdempotencyKeyAsync(Guid key, CancellationToken cancellationToken) =>
+        db.JournalEntries
+            .AsNoTracking()
+            .Include(entry => entry.Postings)
+            .SingleOrDefaultAsync(entry => entry.IdempotencyKey == key, cancellationToken);
 
     private static bool IsDuplicateIdempotencyKey(DbUpdateException exception) =>
         exception.InnerException is PostgresException

@@ -54,6 +54,7 @@ internal sealed class IdempotencyFilter(IdempotencyStore store, IOptions<JsonOpt
             return;
         }
 
+        httpContext.Features.Set(new IdempotencyKeyFeature(userId, key));
         var executed = await next();
 
         if (executed.Exception is not null && !executed.ExceptionHandled)

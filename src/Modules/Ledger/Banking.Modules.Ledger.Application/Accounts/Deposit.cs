@@ -13,7 +13,11 @@ namespace Banking.Modules.Ledger.Application.Accounts;
 /// <param name="Amount">Must be positive.</param>
 /// <param name="Currency">ISO 4217 code; must be the account's currency.</param>
 /// <param name="TellerId">The teller paying the cash in, from the access token: the deposit records who did it.</param>
-public sealed record DepositCommand(Guid AccountId, decimal Amount, string Currency, Guid TellerId) : IRequest<Result<AccountResponse>>;
+/// <param name="OperationId">
+/// The deposit's idempotency key in the Ledger, worked out from the request's Idempotency-Key: a retry posts nothing new
+/// even after that key is gone. The <c>operationId</c> of the entry in the account's statement.
+/// </param>
+public sealed record DepositCommand(Guid AccountId, decimal Amount, string Currency, Guid TellerId, Guid OperationId) : IRequest<Result<AccountResponse>>;
 
 public sealed class DepositHandler(IAccountRepository accounts, ILedgerPoster poster) : IRequestHandler<DepositCommand, Result<AccountResponse>>
 {
@@ -39,7 +43,7 @@ public sealed class DepositHandler(IAccountRepository accounts, ILedgerPoster po
             return LedgerErrors.AccountNotFound(accountId);
         }
 
-        var entry = JournalEntry.CashDeposit(Guid.CreateVersion7(), accountId, money.Value, request.TellerId);
+        var entry = JournalEntry.CashDeposit(request.OperationId, accountId, money.Value, request.TellerId);
 
         var posted = await poster.PostAsync(entry, cancellationToken);
         if (posted.IsFailure)

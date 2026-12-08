@@ -25,7 +25,7 @@ public sealed class TransferTests
     [InlineData(-30)]
     public void The_amount_must_be_positive(int amount)
     {
-        var result = Transfer.Create(Requester, Ahmet, Ayse, Money.Of(amount, Currency.TRY));
+        var result = Transfer.Create(TransferId.New(), Requester, Ahmet, Ayse, Money.Of(amount, Currency.TRY));
 
         result.Error.ShouldBe(TransferErrors.AmountMustBePositive);
     }
@@ -33,7 +33,7 @@ public sealed class TransferTests
     [Fact]
     public void Source_and_destination_must_differ()
     {
-        var result = Transfer.Create(Requester, Ahmet, Ahmet, Money.Of(30m, Currency.TRY));
+        var result = Transfer.Create(TransferId.New(), Requester, Ahmet, Ahmet, Money.Of(30m, Currency.TRY));
 
         result.Error.ShouldBe(TransferErrors.SameAccount);
     }
@@ -93,7 +93,7 @@ public sealed class TransferTests
     public void The_amount_must_be_greater_than_zero(string amount, bool succeeds)
     {
         var decimalAmount = decimal.Parse(amount, CultureInfo.InvariantCulture);
-        var result = Transfer.Create(Requester, Ahmet, Ayse, Money.Of(decimalAmount, Currency.TRY));
+        var result = Transfer.Create(TransferId.New(), Requester, Ahmet, Ayse, Money.Of(decimalAmount, Currency.TRY));
         result.IsSuccess.ShouldBe(succeeds);
     }
 
@@ -106,8 +106,37 @@ public sealed class TransferTests
     [Fact]
     public void A_transfer_that_nobody_requested_is_a_bug()
     {
-        Should.Throw<ArgumentException>(() => Transfer.Create(Guid.Empty, Ahmet, Ayse, Money.Of(30m, Currency.TRY)));
+        Should.Throw<ArgumentException>(() => Transfer.Create(TransferId.New(), Guid.Empty, Ahmet, Ayse, Money.Of(30m, Currency.TRY)));
     }
 
-    private static Transfer PendingTransfer() => Transfer.Create(Requester, Ahmet, Ayse, Money.Of(30m, Currency.TRY)).Value;
+    [Fact]
+    public void A_retry_asks_for_the_transfer_it_was_made_by()
+    {
+        var transfer = PendingTransfer();
+
+        transfer.IsRequestedAs(Requester, Ahmet, Ayse, Money.Of(30.00m, Currency.TRY)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void A_different_request_does_not_ask_for_the_transfer()
+    {
+        var transfer = PendingTransfer();
+        var someoneElse = Guid.CreateVersion7();
+
+        transfer.IsRequestedAs(someoneElse, Ahmet, Ayse, Money.Of(30m, Currency.TRY)).ShouldBeFalse();
+        transfer.IsRequestedAs(Requester, Ayse, Ahmet, Money.Of(30m, Currency.TRY)).ShouldBeFalse();
+        transfer.IsRequestedAs(Requester, Ahmet, someoneElse, Money.Of(30m, Currency.TRY)).ShouldBeFalse();
+        transfer.IsRequestedAs(Requester, Ahmet, Ayse, Money.Of(31m, Currency.TRY)).ShouldBeFalse();
+        transfer.IsRequestedAs(Requester, Ahmet, Ayse, Money.Of(30m, Currency.USD)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void A_transfer_keeps_the_id_it_is_given()
+    {
+        var id = new TransferId(Guid.NewGuid());
+
+        Transfer.Create(id, Requester, Ahmet, Ayse, Money.Of(30m, Currency.TRY)).Value.Id.ShouldBe(id);
+    }
+
+    private static Transfer PendingTransfer() => Transfer.Create(TransferId.New(), Requester, Ahmet, Ayse, Money.Of(30m, Currency.TRY)).Value;
 }

@@ -80,5 +80,5 @@ public sealed class TransferEventTests
     }
 
     private static Transfer PendingTransfer() =>
-        Transfer.Create(Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), Money.Of(30m, Currency.TRY)).Value;
+        Transfer.Create(TransferId.New(), Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), Money.Of(30m, Currency.TRY)).Value;
 }

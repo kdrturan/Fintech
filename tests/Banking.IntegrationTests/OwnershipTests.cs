@@ -169,7 +169,7 @@ public sealed class OwnershipTests(BankingApiFactory api) : IClassFixture<Bankin
         var victim = await _ahmet.OpenAccountWithAsync(100m);
         var (userId, ayse) = await api.CreateOtherCustomerAsync();
         var own = await ayse.OpenAccountAsync();
-        var transfer = Transfer.Create(userId, victim.Id, own.Id, Money.Of(30m, Currency.TRY)).Value;
+        var transfer = Transfer.Create(TransferId.New(), userId, victim.Id, own.Id, Money.Of(30m, Currency.TRY)).Value;
         await using (var scope = api.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<TransfersDbContext>();

@@ -181,7 +181,7 @@ public sealed class TransferOutboxTests(BankingApiFactory api) : IClassFixture<B
 
     /// <summary>A transfer that nothing posts: the outbox does not care whether its accounts exist.</summary>
     private static Transfer UnpostedTransfer() =>
-        Transfer.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Money.Of(10m, Currency.TRY)).Value;
+        Transfer.Create(TransferId.New(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Money.Of(10m, Currency.TRY)).Value;
 
     private static T Payload<T>(OutboxMessage message)
         where T : class =>
@@ -217,7 +217,7 @@ public sealed class TransferOutboxTests(BankingApiFactory api) : IClassFixture<B
         await using var scope = api.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TransfersDbContext>();
 
-        var transfer = Transfer.Create(api.CustomerId, from, to, Money.Of(amount, Currency.TRY)).Value;
+        var transfer = Transfer.Create(TransferId.New(), api.CustomerId, from, to, Money.Of(amount, Currency.TRY)).Value;
         db.Transfers.Add(transfer);
         db.Entry(transfer).Property("CreatedAt").CurrentValue = DateTimeOffset.UtcNow.AddHours(-1);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);

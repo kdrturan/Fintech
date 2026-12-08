@@ -67,7 +67,8 @@ public sealed class AccountsController(ISender sender) : ControllerBase
 
     /// <summary>
     /// Cash a customer hands over at the counter. Only a teller can pay it in: a customer who could would be printing
-    /// money. Moves money, so a retry must never pay in twice.
+    /// money. Moves money, so a retry must never pay in twice, not even once its key is gone: the Ledger's own key for the
+    /// deposit is worked out from it.
     /// </summary>
     [HttpPost("{id:guid}/deposits")]
     [Authorize(Roles = IdentityRoles.Teller)]
@@ -82,7 +83,8 @@ public sealed class AccountsController(ISender sender) : ControllerBase
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var result = await sender.Send(new DepositCommand(id, request.Amount!.Value, request.Currency, User.GetUserId()), cancellationToken);
+        var operationId = IdempotentOperation.Id(HttpContext, "ledger.deposit");
+        var result = await sender.Send(new DepositCommand(id, request.Amount!.Value, request.Currency, User.GetUserId(), operationId), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : this.Problem(result.Error!);
     }
 }

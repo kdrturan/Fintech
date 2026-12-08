@@ -104,6 +104,20 @@ public sealed class JournalEntry
         return entry;
     }
 
+    /// <summary>
+    /// Whether the other entry moves the same money: the same postings, in any order. Two entries with one idempotency key
+    /// must, or the key was used for two different things.
+    /// </summary>
+    public bool MovesTheSameMoneyAs(JournalEntry other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+
+        return Postings.Count == other.Postings.Count && InOrder(Postings).SequenceEqual(InOrder(other.Postings));
+
+        static IEnumerable<Posting> InOrder(IEnumerable<Posting> postings) =>
+            postings.OrderBy(posting => posting.AccountId.Value).ThenBy(posting => posting.Direction).ThenBy(posting => posting.Amount.Amount);
+    }
+
     /// <summary>Creates the entry that cancels this one: the same postings with opposite directions.</summary>
     public JournalEntry Reverse(Guid idempotencyKey) =>
         Create(idempotencyKey, [.. Postings.Select(posting => posting with { Direction = Opposite(posting.Direction) })]);

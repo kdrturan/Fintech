@@ -11,8 +11,7 @@ public static class IdempotencyErrors
     public static Error KeyTooLong { get; } =
         new("idempotency.key_too_long", $"An {IdempotencyFilter.HeaderName} can be at most {IdempotencyFilter.MaxKeyLength} characters.", ErrorType.Validation);
 
-    public static Error KeyReused { get; } =
-        new("idempotency.key_reused", $"This {IdempotencyFilter.HeaderName} was already used for a different request.");
+    public static Error KeyReused => IdempotencyKeyErrors.Reused;
 
     public static Error RequestInProgress { get; } =
         new("idempotency.request_in_progress", "A request with this idempotency key is still being processed.", ErrorType.Conflict);

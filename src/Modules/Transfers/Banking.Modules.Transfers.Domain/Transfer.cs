@@ -60,7 +60,11 @@ public sealed class Transfer
     /// <summary>Called by persistence once the events are stored.</summary>
     public void ClearEvents() => _events.Clear();
 
-    public static Result<Transfer> Create(Guid requestedBy, Guid sourceAccountId, Guid destinationAccountId, Money amount)
+    /// <summary>
+    /// A new, pending transfer. Its <paramref name="id"/> is also its idempotency key in the Ledger; the API works it out
+    /// from the request's Idempotency-Key, so a retry finds this transfer instead of making a second one.
+    /// </summary>
+    public static Result<Transfer> Create(TransferId id, Guid requestedBy, Guid sourceAccountId, Guid destinationAccountId, Money amount)
     {
         ArgumentNullException.ThrowIfNull(amount);
 
@@ -79,8 +83,15 @@ public sealed class Transfer
             return TransferErrors.SameAccount;
         }
 
-        return new Transfer(TransferId.New(), requestedBy, sourceAccountId, destinationAccountId, amount);
+        return new Transfer(id, requestedBy, sourceAccountId, destinationAccountId, amount);
     }
+
+    /// <summary>Whether a request asks for this very transfer: a retry does, a different request under the same key does not.</summary>
+    public bool IsRequestedAs(Guid requestedBy, Guid sourceAccountId, Guid destinationAccountId, Money amount) =>
+        RequestedBy == requestedBy
+        && SourceAccountId == sourceAccountId
+        && DestinationAccountId == destinationAccountId
+        && Amount == amount;
 
     /// <summary>
     /// Marks the transfer as completed after the Ledger posted it. Calling it again is harmless,

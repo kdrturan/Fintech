@@ -158,7 +158,7 @@ Rows that have outlived their use are removed every hour, 1000 at a time, by eac
 | `identity.sessions` | sessions ended by expiry or revocation, with their refresh tokens | 30 days |
 | dead letter queues | messages nobody sent back (`MessageConsumers:DeadLetterRetention`, the queue's message TTL) | 14 days |
 
-`audit.records`, notifications and reconciliation runs are never removed. A key given back after 10 minutes lets a retry run its request again: if the request had moved money before its process died, the retry moves it again; each key given back is logged as a warning.
+`audit.records`, notifications and reconciliation runs are never removed. A key given back after 10 minutes lets a retry run its request again. A transfer or a deposit works out its id from the key, so the retry finds what the first request did and moves no money a second time; opening an account would open a second one. Each key given back is logged as a warning.
 
 ### When a message cannot get through
 

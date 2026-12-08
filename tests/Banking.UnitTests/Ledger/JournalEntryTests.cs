@@ -79,6 +79,39 @@ public sealed class JournalEntryTests
         reversal.IdempotencyKey.ShouldNotBe(entry.IdempotencyKey);
     }
 
+    [Fact]
+    public void An_entry_moves_the_same_money_as_one_with_its_postings_in_another_order()
+    {
+        var entry = JournalEntry.Create(Guid.CreateVersion7(), [Debit(Ahmet, 30m), Credit(Ayse, 30m)]);
+        var same = JournalEntry.Create(Guid.CreateVersion7(), [Credit(Ayse, 30.00m), Debit(Ahmet, 30m)]);
+
+        entry.MovesTheSameMoneyAs(same).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void An_entry_does_not_move_the_same_money_as_one_with_another_amount_account_direction_or_posting()
+    {
+        var mehmet = AccountId.New();
+        var entry = JournalEntry.Create(Guid.CreateVersion7(), [Debit(Ahmet, 30m), Credit(Ayse, 30m)]);
+
+        entry.MovesTheSameMoneyAs(JournalEntry.Create(Guid.CreateVersion7(), [Debit(Ahmet, 31m), Credit(Ayse, 31m)])).ShouldBeFalse();
+        entry.MovesTheSameMoneyAs(JournalEntry.Create(Guid.CreateVersion7(), [Debit(Ahmet, 30m), Credit(mehmet, 30m)])).ShouldBeFalse();
+        entry.MovesTheSameMoneyAs(JournalEntry.Create(Guid.CreateVersion7(), [Credit(Ahmet, 30m), Debit(Ayse, 30m)])).ShouldBeFalse();
+        entry.MovesTheSameMoneyAs(JournalEntry.Create(Guid.CreateVersion7(), [Debit(Ahmet, 30m), Credit(Ayse, 20m), Credit(mehmet, 10m)])).ShouldBeFalse();
+        entry.MovesTheSameMoneyAs(JournalEntry.Create(Guid.CreateVersion7(), [Debit(Ahmet, 30m), Credit(Ayse, 15m), Credit(Ayse, 15m)])).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void An_entry_in_another_currency_does_not_move_the_same_money()
+    {
+        var entry = JournalEntry.Create(Guid.CreateVersion7(), [Debit(Ahmet, 30m), Credit(Ayse, 30m)]);
+        var usd = JournalEntry.Create(
+            Guid.CreateVersion7(),
+            [new Posting(Ahmet, Direction.Debit, Money.Of(30m, Currency.USD)), new Posting(Ayse, Direction.Credit, Money.Of(30m, Currency.USD))]);
+
+        entry.MovesTheSameMoneyAs(usd).ShouldBeFalse();
+    }
+
     private static Posting Debit(AccountId account, decimal amount) => new(account, Direction.Debit, Money.Of(amount, Currency.TRY));
 
     private static Posting Credit(AccountId account, decimal amount) => new(account, Direction.Credit, Money.Of(amount, Currency.TRY));

@@ -113,8 +113,8 @@ public sealed class CleanupTests(BankingApiFactory api) : IClassFixture<BankingA
         (await ExistsAsync("idempotency.requests", "key", key)).ShouldBeFalse();
         logs.Events.ShouldContain(logEvent => logEvent.MessageTemplate.Text.StartsWith("Gave back {Count} Idempotency-Key(s)", StringComparison.Ordinal));
 
-        // The key is free, and the retry runs the request again: a second account. Decided in 5.7 with this price; for a
-        // transfer or a deposit it would be money moved twice (see the guide).
+        // The key is free, and the retry runs the request again: a second account. Decided in 5.7 with this price. A transfer
+        // or a deposit works out its id from the key, so its retry finds what was done (ForgottenIdempotencyKeyTests).
         using (var retried = await client.PostAccountAsync(idempotencyKey: key))
         {
             retried.StatusCode.ShouldBe(HttpStatusCode.Created);

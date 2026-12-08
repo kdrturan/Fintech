@@ -23,8 +23,9 @@ internal sealed class CompletedIdempotencyKeys(IdempotencyDbContext db, IOptions
 /// Gives back keys whose request never completed: its process died between claiming the key and recording the outcome
 /// (docs/adr/0012). Until now such a key answered every retry with 409, for ever. After
 /// <see cref="CleanupOptions.AbandonedIdempotencyAfter"/> it is removed, and a retry with it runs the request again.
-/// Decided in 5.7 with its price: if the dead request had already moved money, the retry moves it a second time. Every
-/// key given back is logged as a warning, so that such a case can be looked into.
+/// Decided in 5.7. Transfers and deposits work out their own id from the key (5.10), so their retry finds what the dead
+/// request did and moves no money a second time; opening an account opens a second one. Every key given back is logged
+/// as a warning, so that such a case can be looked into.
 /// </summary>
 internal sealed partial class AbandonedIdempotencyKeys(
     IdempotencyDbContext db,

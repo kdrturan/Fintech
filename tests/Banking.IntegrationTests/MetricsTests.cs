@@ -68,7 +68,7 @@ public sealed class MetricsTests(BankingApiFactory api) : IClassFixture<BankingA
         await using (var scope = api.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<TransfersDbContext>();
-            var transfer = Transfer.Create(api.CustomerId, source.Id, destination.Id, Money.Of(25m, Currency.TRY)).Value;
+            var transfer = Transfer.Create(TransferId.New(), api.CustomerId, source.Id, destination.Id, Money.Of(25m, Currency.TRY)).Value;
             db.Transfers.Add(transfer);
             db.Entry(transfer).Property("CreatedAt").CurrentValue = DateTimeOffset.UtcNow - TimeSpan.FromHours(1);
             await db.SaveChangesAsync(Cancellation);

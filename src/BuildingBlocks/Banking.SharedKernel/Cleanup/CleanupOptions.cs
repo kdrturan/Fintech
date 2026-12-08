@@ -28,8 +28,8 @@ public sealed class CleanupOptions
 
     /// <summary>
     /// A key whose request never finished, because its process died, is given back after this long, so a retry with it
-    /// is no longer answered 409 for ever (docs/adr/0012). The price: if the request had moved money before it died, the
-    /// retry moves it again. Accepted in 5.7; see the guide.
+    /// is no longer answered 409 for ever (docs/adr/0012). The retry runs the request again: a transfer or a deposit then
+    /// finds what the dead request did (5.10), an account opening opens a second account (accepted in 5.7).
     /// </summary>
     public TimeSpan AbandonedIdempotencyAfter { get; set; } = TimeSpan.FromMinutes(10);
 
