@@ -138,8 +138,10 @@ Besides what ASP.NET Core, Npgsql and the runtime measure, the bank has metrics 
 |---|---|
 | `banking.transfers` (`banking.transfer.status`, `error.type`) | Transfers that reached a final status, counted once when it is stored, by the request or the recovery job |
 | `banking.outbox.oldest_waiting_age` (`banking.module`) | Seconds the oldest unpublished event of a module has waited; grows while the broker is down or a relay is stuck |
+| `banking.outbox.set_aside` (`banking.module`) | Outbox messages the broker refused too often, waiting for a person; anything above 0 is an alarm |
 | `banking.consumer.dead_lettered` (`banking.consumer`, `error.type`) | Messages a consumer set aside in its dead letter queue |
 | `banking.audit.chain_intact` | 1 if the last verification found the audit chain intact, 0 if not; no value before the first one or after one that failed |
+| `banking.reconciliation.differences` | Differences the latest ledger reconciliation found; anything above 0 is an alarm; no value before the first run |
 
 Tags never carry an account, a user or a message id.
 
@@ -156,7 +158,7 @@ Rows that have outlived their use are removed every hour, 1000 at a time, by eac
 | `identity.sessions` | sessions ended by expiry or revocation, with their refresh tokens | 30 days |
 | dead letter queues | messages nobody sent back (`MessageConsumers:DeadLetterRetention`, the queue's message TTL) | 14 days |
 
-`audit.records` and notifications are never removed. A key given back after 10 minutes lets a retry run its request again: if the request had moved money before its process died, the retry moves it again; each key given back is logged as a warning.
+`audit.records`, notifications and reconciliation runs are never removed. A key given back after 10 minutes lets a retry run its request again: if the request had moved money before its process died, the retry moves it again; each key given back is logged as a warning.
 
 ### When a message cannot get through
 
@@ -173,6 +175,16 @@ dotnet run --project tools/Banking.Ops -- outbox release ledger [--message <id>]
 ```
 
 A dead letter goes back to its own consumer's queue only, not to every consumer of the event. A transfer set aside by the recovery job is given back with SQL for now: `UPDATE transfers.transfers SET recovery_attempts = 0, recovery_error = NULL, recovery_set_aside_at = NULL WHERE id = '...'`.
+
+### Reconciliation
+
+Every night from 02:00 Turkish time (`Reconciliation:RunAt`, `Reconciliation:TimeZone`) the Ledger checks that it agrees with itself:
+
+1. Every journal entry is balanced: its debits equal its credits, per currency.
+2. Every account's stored balance is the sum of its postings, which are the source of truth.
+3. The books balance, per currency: the accounts that grow with debits (assets, expenses) hold as much as those that grow with credits (liabilities, income).
+
+It reads one snapshot of the ledger (a `REPEATABLE READ` transaction), accounts 1000 at a time, without blocking anyone who writes. What it read and every difference it found go to `ledger.reconciliation_runs` and `ledger.reconciliation_differences`, which the application may add to and read, never change. A difference is logged as critical and shows in `banking.reconciliation.differences`; nothing is corrected, a person looks at it. Every instance looks each minute whether the day is due; a PostgreSQL advisory lock and the unique day let one of them run it, once. An application that is down at 02:00 runs it when it is back, the same day.
 
 ### Rate limits
 

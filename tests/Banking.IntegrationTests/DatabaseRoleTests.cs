@@ -38,7 +38,7 @@ public sealed class DatabaseRoleTests(BankingApiFactory api) : IClassFixture<Ban
     }
 
     [Fact]
-    public async Task Every_table_of_every_module_lets_the_application_work_with_its_rows_and_the_audit_records_only_grow()
+    public async Task Every_table_of_every_module_lets_the_application_work_with_its_rows_and_the_evidence_only_grows()
     {
         await using var connection = await OpenAsync(api.OwnerConnectionString);
 
@@ -64,9 +64,13 @@ public sealed class DatabaseRoleTests(BankingApiFactory api) : IClassFixture<Ban
         tables.ShouldContain("audit.records");
         tables.ShouldContain("idempotency.requests");
 
+        // Kept as evidence: the audit records (5.6) and what the reconciliation found (5.9).
+        string[] growOnly = ["audit.records", "ledger.reconciliation_differences", "ledger.reconciliation_runs"];
+        growOnly.ShouldBeSubsetOf(tables);
+
         foreach (var table in tables)
         {
-            var growsOnly = table == "audit.records";
+            var growsOnly = growOnly.Contains(table);
             (await HasAsync(connection, table, "SELECT")).ShouldBeTrue(table);
             (await HasAsync(connection, table, "INSERT")).ShouldBeTrue(table);
             (await HasAsync(connection, table, "UPDATE")).ShouldBe(!growsOnly, table);

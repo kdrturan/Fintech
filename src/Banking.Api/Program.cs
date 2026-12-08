@@ -72,7 +72,7 @@ builder.Services.AddBankingRateLimiting(builder.Configuration);
 // Stores Idempotency-Key requests for every module's [Idempotent] endpoints, in its own schema.
 builder.Services.AddIdempotency(connectionString);
 builder.Services.AddIdentityModule(connectionString, builder.Configuration);
-builder.Services.AddLedgerModule(connectionString);
+builder.Services.AddLedgerModule(connectionString, builder.Configuration);
 builder.Services.AddTransfersModule(connectionString, builder.Configuration);
 builder.Services.AddNotificationsModule(connectionString);
 builder.Services.AddAuditModule(connectionString, builder.Configuration);

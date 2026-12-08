@@ -1,5 +1,6 @@
 using Banking.Messaging.Outbox;
 using Banking.Modules.Ledger.Domain;
+using Banking.Modules.Ledger.Infrastructure.Reconciliation;
 using Microsoft.EntityFrameworkCore;
 
 namespace Banking.Modules.Ledger.Infrastructure.Persistence;
@@ -14,6 +15,9 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
     public DbSet<JournalEntry> JournalEntries => Set<JournalEntry>();
 
     public DbSet<OutboxMessage> Outbox => Set<OutboxMessage>();
+
+    /// <summary>What each night's reconciliation read and found (5.9); its differences come with it.</summary>
+    public DbSet<ReconciliationRun> ReconciliationRuns => Set<ReconciliationRun>();
 
     /// <summary>
     /// Saves the changes and, in the same transaction, an outbox row for every customer account opened and for every

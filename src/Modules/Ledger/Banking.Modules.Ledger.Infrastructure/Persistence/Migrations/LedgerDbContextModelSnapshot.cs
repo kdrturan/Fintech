@@ -217,6 +217,99 @@ namespace Banking.Modules.Ledger.Infrastructure.Persistence.Migrations
                     b.ToTable("postings", "ledger");
                 });
 
+            modelBuilder.Entity("Banking.Modules.Ledger.Infrastructure.Reconciliation.ReconciliationDifference", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<Guid?>("AccountId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("account_id");
+
+                    b.Property<decimal>("Actual")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("numeric(19,4)")
+                        .HasColumnName("actual");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character(3)")
+                        .HasColumnName("currency")
+                        .IsFixedLength();
+
+                    b.Property<decimal>("Expected")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("numeric(19,4)")
+                        .HasColumnName("expected");
+
+                    b.Property<Guid?>("JournalEntryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("journal_entry_id");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("kind");
+
+                    b.Property<Guid>("RunId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("run_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_reconciliation_differences");
+
+                    b.HasIndex("RunId")
+                        .HasDatabaseName("ix_reconciliation_differences_run_id");
+
+                    b.ToTable("reconciliation_differences", "ledger");
+                });
+
+            modelBuilder.Entity("Banking.Modules.Ledger.Infrastructure.Reconciliation.ReconciliationRun", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("AccountsChecked")
+                        .HasColumnType("integer")
+                        .HasColumnName("accounts_checked");
+
+                    b.Property<DateOnly>("BusinessDate")
+                        .HasColumnType("date")
+                        .HasColumnName("business_date");
+
+                    b.Property<int>("DifferencesFound")
+                        .HasColumnType("integer")
+                        .HasColumnName("differences_found");
+
+                    b.Property<int>("EntriesChecked")
+                        .HasColumnType("integer")
+                        .HasColumnName("entries_checked");
+
+                    b.Property<DateTimeOffset>("FinishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("finished_at");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("started_at");
+
+                    b.HasKey("Id")
+                        .HasName("pk_reconciliation_runs");
+
+                    b.HasIndex("BusinessDate")
+                        .IsUnique()
+                        .HasDatabaseName("ix_reconciliation_runs_business_date");
+
+                    b.ToTable("reconciliation_runs", "ledger");
+                });
+
             modelBuilder.Entity("Banking.Modules.Ledger.Domain.Posting", b =>
                 {
                     b.HasOne("Banking.Modules.Ledger.Domain.Account", null)
@@ -234,9 +327,24 @@ namespace Banking.Modules.Ledger.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_postings_journal_entries_journal_entry_id");
                 });
 
+            modelBuilder.Entity("Banking.Modules.Ledger.Infrastructure.Reconciliation.ReconciliationDifference", b =>
+                {
+                    b.HasOne("Banking.Modules.Ledger.Infrastructure.Reconciliation.ReconciliationRun", null)
+                        .WithMany("Differences")
+                        .HasForeignKey("RunId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_reconciliation_differences_reconciliation_runs_run_id");
+                });
+
             modelBuilder.Entity("Banking.Modules.Ledger.Domain.JournalEntry", b =>
                 {
                     b.Navigation("Postings");
+                });
+
+            modelBuilder.Entity("Banking.Modules.Ledger.Infrastructure.Reconciliation.ReconciliationRun", b =>
+                {
+                    b.Navigation("Differences");
                 });
 #pragma warning restore 612, 618
         }

@@ -133,6 +133,7 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
         builder.UseSetting("OutboxRelay:Enabled", "false");
         builder.UseSetting("MessageConsumers:Enabled", "false");
         builder.UseSetting("Cleanup:Enabled", "false");
+        builder.UseSetting("Reconciliation:Enabled", "false");
         builder.UseSetting("ConnectionStrings:RabbitMq", rabbitMq.ConnectionString);
         builder.UseSetting("RabbitMq:Exchange", Exchange);
         builder.UseSetting("ConnectionStrings:Valkey", ValkeyConnectionString);
