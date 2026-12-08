@@ -19,7 +19,7 @@ namespace Banking.IntegrationTests;
 /// application, that it corrects nothing, and that it runs once a day on one snapshot. Every test gets a database of its
 /// own, because a test that breaks the ledger would break it for the next one. No API: the Ledger is driven directly.
 /// </summary>
-public sealed class LedgerReconciliationTests(PostgresFixture postgres)
+public sealed class LedgerReconciliationTests(PostgresFixture postgres) : IDisposable
 {
     private static readonly DateOnly Today = new(2026, 12, 8);
 
@@ -27,6 +27,9 @@ public sealed class LedgerReconciliationTests(PostgresFixture postgres)
     private string _owner = string.Empty;
 
     private string _app = string.Empty;
+
+    // Every test's database has pools of its own; left open they would add up to the server's connection limit.
+    private readonly HashSet<string> _connectionStrings = [];
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
@@ -174,6 +177,41 @@ public sealed class LedgerReconciliationTests(PostgresFixture postgres)
     }
 
     [Fact]
+    public async Task A_day_another_instance_finishes_just_as_this_one_takes_the_lock_is_left_to_it()
+    {
+        await using var ledger = await NewLedgerAsync();
+        await OpenAsync(ledger, 100m);
+
+        // The other instance commits the day's run and lets go of the lock right as this one takes it. This one must look
+        // at the ledger as it is after that commit: from a snapshot taken before it, it would reconcile the day again.
+        var day = Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        await using var late = Ledger(1000, new AfterCommand("pg_try_advisory", () => AsOwnerAsync($"""
+            INSERT INTO ledger.reconciliation_runs (id, business_date, started_at, finished_at, accounts_checked, entries_checked, differences_found)
+            VALUES ('{Guid.CreateVersion7()}', '{day}', now(), now(), 1, 1, 0)
+            """)));
+
+        (await RunAsync(late, Today)).ShouldBeNull();
+        (await RunsAsync(ledger)).ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task An_instance_lets_go_of_the_lock_when_its_run_ends()
+    {
+        await using var ledger = await NewLedgerAsync();
+        await OpenAsync(ledger, 100m);
+
+        // Held by a session, the lock would otherwise stay with the connection as it waits in the pool, and keep every
+        // other instance from the next day's run. Npgsql's reset of a pooled connection would let go of it too, but that
+        // reset can be turned off for speed: the run must not depend on it.
+        await using var withoutReset = Ledger(1000, interceptor: null, connectionString: _app + ";No Reset On Close=true");
+        (await RunAsync(withoutReset, Today)).ShouldNotBeNull();
+        await using var connection = new NpgsqlConnection(_app);
+        await connection.OpenAsync(Cancellation);
+        await using var command = new NpgsqlCommand("SELECT pg_try_advisory_lock(5009)", connection);
+        (await command.ExecuteScalarAsync(Cancellation)).ShouldBe(true);
+    }
+
+    [Fact]
     public async Task Instances_at_the_same_time_reconcile_the_day_once()
     {
         await using var ledger = await NewLedgerAsync();
@@ -240,6 +278,15 @@ public sealed class LedgerReconciliationTests(PostgresFixture postgres)
         (await RunsAsync(ledger)).ShouldHaveSingleItem().Differences.Count.ShouldBe(2);
     }
 
+    public void Dispose()
+    {
+        foreach (var connectionString in _connectionStrings)
+        {
+            using var connection = new NpgsqlConnection(connectionString);
+            NpgsqlConnection.ClearPool(connection);
+        }
+    }
+
     private static (DifferenceKind, string, Guid?, Guid?, decimal, decimal) Shape(ReconciliationDifference difference) =>
         (difference.Kind, difference.Currency, difference.AccountId, difference.JournalEntryId, difference.Expected, difference.Actual);
 
@@ -248,16 +295,18 @@ public sealed class LedgerReconciliationTests(PostgresFixture postgres)
         var database = await postgres.CreateDatabaseAsync();
         _owner = database.Owner;
         _app = database.App;
-        return Ledger(batchSize, onAccountsRead: null);
+        _connectionStrings.UnionWith([_owner, _app]);
+        return Ledger(batchSize, interceptor: null);
     }
 
     /// <summary>
     /// Another instance on the same database, which does something of its own once, right after its reconciliation has
     /// read the first batch of accounts.
     /// </summary>
-    private ServiceProvider Watching(Func<Task> onAccountsRead, int batchSize = 1000) => Ledger(batchSize, onAccountsRead);
+    private ServiceProvider Watching(Func<Task> onAccountsRead, int batchSize = 1000) =>
+        Ledger(batchSize, new AfterCommand("FROM ledger.accounts WHERE id >", onAccountsRead));
 
-    private ServiceProvider Ledger(int batchSize, Func<Task>? onAccountsRead)
+    private ServiceProvider Ledger(int batchSize, AfterCommand? interceptor, string? connectionString = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -268,10 +317,11 @@ public sealed class LedgerReconciliationTests(PostgresFixture postgres)
 
         var services = new ServiceCollection()
             .AddSingleton(TimeProvider.System)
-            .AddLedgerModule(_app, configuration);
-        if (onAccountsRead is not null)
+            .AddLedgerModule(connectionString ?? _app, configuration);
+        _connectionStrings.Add(connectionString ?? _app);
+        if (interceptor is not null)
         {
-            services.ConfigureDbContext<LedgerDbContext>(options => options.AddInterceptors(new AfterFirstBatch(onAccountsRead)));
+            services.ConfigureDbContext<LedgerDbContext>(options => options.AddInterceptors(interceptor));
         }
 
         return services.BuildServiceProvider();
@@ -342,14 +392,14 @@ public sealed class LedgerReconciliationTests(PostgresFixture postgres)
         await command.ExecuteNonQueryAsync(Cancellation);
     }
 
-    /// <summary>Runs something once, right after the reconciliation has read its first batch of accounts.</summary>
-    private sealed class AfterFirstBatch(Func<Task> action) : DbCommandInterceptor
+    /// <summary>Runs something once, right after the reconciliation has run its first command containing <paramref name="text"/>.</summary>
+    private sealed class AfterCommand(string text, Func<Task> action) : DbCommandInterceptor
     {
         private int _done;
 
         public override async ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData, DbDataReader result, CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.Contains("FROM ledger.accounts WHERE id >", StringComparison.Ordinal) && Interlocked.Exchange(ref _done, 1) == 0)
+            if (command.CommandText.Contains(text, StringComparison.Ordinal) && Interlocked.Exchange(ref _done, 1) == 0)
             {
                 await action();
             }

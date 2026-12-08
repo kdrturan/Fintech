@@ -32,12 +32,50 @@ public sealed class LedgerReconciliation(LedgerDbContext db, TimeProvider time, 
     /// </summary>
     public async Task<ReconciliationRun?> RunAsync(DateOnly businessDate, CancellationToken cancellationToken)
     {
+        // The lock is taken before the transaction, on the connection the transaction then uses. Inside it, the statement
+        // that took the lock would also fix the snapshot: should another instance commit the day and let go of the lock
+        // between the two, this one would get the lock yet not see that commit, and reconcile the day again.
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        try
+        {
+            var locked = await db.Database.SqlQuery<bool>($"""SELECT pg_try_advisory_lock({LockKey}) AS "Value" """).SingleAsync(cancellationToken);
+            if (!locked)
+            {
+                return null;
+            }
+
+            try
+            {
+                return await ReconcileAsync(businessDate, cancellationToken);
+            }
+            finally
+            {
+                // Held by the session, so let go of it here. Should this fail, the connection is broken and the server let go
+                // of it already, or the pool resets the connection (DISCARD ALL) before anyone uses it again.
+                await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock({LockKey})", CancellationToken.None);
+            }
+        }
+        finally
+        {
+            await db.Database.CloseConnectionAsync();
+        }
+    }
+
+    /// <summary>How many differences the latest run found; null before the first run.</summary>
+    public async Task<int?> LatestDifferencesAsync(CancellationToken cancellationToken) =>
+        await db.ReconciliationRuns
+            .AsNoTracking()
+            .OrderByDescending(run => run.BusinessDate)
+            .Select(run => (int?)run.DifferencesFound)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    private async Task<ReconciliationRun?> ReconcileAsync(DateOnly businessDate, CancellationToken cancellationToken)
+    {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
 
-        // The first statement fixes the snapshot. The lock is released with the transaction, also when the process dies.
-        // Taken, or the day already done: nothing is read, so instances that look every minute cost next to nothing.
-        var locked = await db.Database.SqlQuery<bool>($"""SELECT pg_try_advisory_xact_lock({LockKey}) AS "Value" """).SingleAsync(cancellationToken);
-        if (!locked || await db.ReconciliationRuns.AnyAsync(run => run.BusinessDate == businessDate, cancellationToken))
+        // The first statement fixes the snapshot, after the lock: a run another instance committed before letting go of it
+        // is in it. The day already done: nothing else is read, so instances that look every minute cost next to nothing.
+        if (await db.ReconciliationRuns.AnyAsync(run => run.BusinessDate == businessDate, cancellationToken))
         {
             return null;
         }
@@ -55,20 +93,11 @@ public sealed class LedgerReconciliation(LedgerDbContext db, TimeProvider time, 
         var run = new ReconciliationRun(Guid.CreateVersion7(), businessDate, startedAt, time.GetUtcNow(), accounts, entries, differences);
         db.ReconciliationRuns.Add(run);
 
-        // The unique day is the last guard: should another instance finish the day between this one's snapshot and its
-        // lock, a window of microseconds, this save fails, the run is logged as failed and the next look finds the day done.
+        // The unique day stays the last guard, for whatever writes a run without the lock.
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return run;
     }
-
-    /// <summary>How many differences the latest run found; null before the first run.</summary>
-    public async Task<int?> LatestDifferencesAsync(CancellationToken cancellationToken) =>
-        await db.ReconciliationRuns
-            .AsNoTracking()
-            .OrderByDescending(run => run.BusinessDate)
-            .Select(run => (int?)run.DifferencesFound)
-            .FirstOrDefaultAsync(cancellationToken);
 
     private async Task<List<ReconciliationDifference>> UnbalancedEntriesAsync(CancellationToken cancellationToken)
     {
