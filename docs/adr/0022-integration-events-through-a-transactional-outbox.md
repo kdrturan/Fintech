@@ -46,8 +46,8 @@ A library could do this for us. MassTransit is the most common choice in .NET, b
 - Every consumer must be idempotent.
 - Events arrive with a delay: one relay interval at most when everything is healthy, longer while the broker is down.
 - **Known limitations:**
-  - **A message the broker always refuses blocks its relay.** Every round stops at it, and the messages behind it are never published. There is no attempt counter to set it aside yet.
+  - **A message the broker always refuses blocks its relay.** Every round stops at it, and the messages behind it are never published. There is no attempt counter to set it aside yet. *Closed in phase 5:* a refused message waits, and is set aside after 5 attempts ([ADR 0035](0035-set-aside-what-keeps-failing.md)).
   - **Confirms are awaited one message at a time.** At high volume confirms would be awaited in batches.
-  - **Published rows are never deleted** (phase 5, with the other cleanup jobs).
-  - **No health check for the broker:** `/health` does not look at RabbitMQ (phase 5).
+  - **Published rows are never deleted** (phase 5, with the other cleanup jobs). *Closed in phase 5:* after 7 days ([ADR 0034](0034-retention-each-module-removes-its-own-rows.md)).
+  - **No health check for the broker:** `/health` does not look at RabbitMQ (phase 5). *Closed in phase 5:* readiness reports it as degraded ([ADR 0028](0028-health-liveness-and-readiness.md)).
   - The relay's loop itself is not tested: tests call `RunOnceAsync`, as for the recovery job.

@@ -4,7 +4,7 @@
 
 A digital banking and wallet backend built with .NET 10, PostgreSQL and RabbitMQ, focused on the problems that make financial systems hard: **atomic money movement, a double-entry ledger, concurrency, idempotency, and reliable messaging.**
 
-> Status: phase 4 of the [roadmap](docs/roadmap.md) is done: every change announces itself through a transactional outbox and RabbitMQ, customers are told when money arrives or leaves, and an append-only, hash-chained audit log records who did what. Customers register and sign in, and reach only what is theirs (phase 3); money moves safely under concurrent requests, retries and crashes (phase 2). Phase 5 (operations) is next.
+> Status: phase 5 of the [roadmap](docs/roadmap.md) is done: the bank can be run. It reports its health, logs, traces and metrics over OTLP, with personal data masked; it limits callers, connects to its database as a role that only works with rows, removes what has outlived its use, sets aside what keeps failing, and reconciles its ledger every night. Every change announces itself through an outbox and RabbitMQ, customers are told about their money, and a hash-chained audit log records who did what (phase 4). Customers reach only what is theirs (phase 3); money moves safely under concurrent requests, retries and crashes (phase 2). Phase 6 (extraction) is next.
 
 ## Architecture
 
@@ -46,6 +46,8 @@ The **Identity** module registers users and issues the tokens: short RS256 acces
 
 Modules never call each other to learn what happened: they listen to **events** ([ADR 0024](docs/adr/0024-what-modules-announce.md)). An event is written in the same transaction as the change it announces and published by a relay ([ADR 0022](docs/adr/0022-integration-events-through-a-transactional-outbox.md)); each consumer has its own queue, an inbox that recognises a second copy, and a dead letter queue ([ADR 0023](docs/adr/0023-rabbitmq-topology-and-idempotent-consumers.md)). **Notifications** tells customers about their money ([ADR 0025](docs/adr/0025-notifications-module-fed-by-events.md)). **Audit** records every event in a table the database will not let anyone change ([ADR 0026](docs/adr/0026-audit-log-fed-by-events.md)), each record linked to the one before it by a keyed hash ([ADR 0027](docs/adr/0027-audit-hash-chain-with-a-key-outside-the-database.md)).
 
+Running it is phase 5's subject. Readiness checks only what a request needs ([ADR 0028](docs/adr/0028-health-liveness-and-readiness.md)). Logs go through Serilog and are masked before they leave ([ADR 0029](docs/adr/0029-logs-through-serilog-masked-and-sent-over-otlp.md)). A trace follows an event across the outbox and the broker ([ADR 0030](docs/adr/0030-traces-across-the-outbox-and-the-broker.md)), and the bank measures what an operator asks first ([ADR 0031](docs/adr/0031-what-the-bank-measures.md)). Rate limits are counted in Valkey ([ADR 0032](docs/adr/0032-rate-limits-counted-in-valkey.md)). The API connects as a role that only works with rows ([ADR 0033](docs/adr/0033-an-owner-role-and-an-application-role.md)). Each module removes its own expired rows ([ADR 0034](docs/adr/0034-retention-each-module-removes-its-own-rows.md)), and what keeps failing is set aside for an operator tool ([ADR 0035](docs/adr/0035-set-aside-what-keeps-failing.md)). The ledger is reconciled every night ([ADR 0036](docs/adr/0036-daily-ledger-reconciliation.md)).
+
 Module boundaries are enforced by [architecture tests](tests/Banking.ArchitectureTests) that inspect the compiled assemblies, not by convention. HTTP endpoints are controllers in a `Presentation` project per module ([ADR 0005](docs/adr/0005-use-controllers-for-http-endpoints.md), [ADR 0013](docs/adr/0013-http-api-layer.md)).
 
 ### How a transfer stays correct
@@ -56,11 +58,15 @@ Module boundaries are enforced by [architecture tests](tests/Banking.Architectur
 | A double-click or a retry after a lost response | `Idempotency-Key`: the first response is stored and replayed ([ADR 0012](docs/adr/0012-idempotency.md)) |
 | Someone moves money out of another customer's account | The Ledger checks that the source belongs to the requester, on every post, the recovery job's included ([ADR 0019](docs/adr/0019-authorization-roles-and-account-ownership.md)) |
 | Someone sends another customer's idempotency key | Keys belong to the user who sent them ([ADR 0020](docs/adr/0020-idempotency-keys-per-user.md)) |
+| A retry after the stored key is gone (24 hours, or 10 minutes for a request that died) | Transfers and deposits take their id from the key, so the retry finds the first attempt ([ADR 0037](docs/adr/0037-idempotency-key-bound-to-the-operation.md)) |
 | A crash after the money moved | The transfer is recorded as `Pending` first; a recovery job finishes it ([ADR 0014](docs/adr/0014-synchronous-transfers-and-recovery.md)) |
 | The recovery job posts the same transfer again | The Ledger's unique idempotency key returns the original result ([ADR 0012](docs/adr/0012-idempotency.md)) |
 | The request and the recovery job finish the same transfer | Optimistic concurrency on `xmin`: the later write loses ([ADR 0011](docs/adr/0011-concurrency-control.md)) |
 | The money moved but the broker is down | The event waits in the module's outbox, written in the same transaction, until the broker is back ([ADR 0022](docs/adr/0022-integration-events-through-a-transactional-outbox.md)) |
 | An event arrives twice | Each consumer's inbox handles it once ([ADR 0023](docs/adr/0023-rabbitmq-topology-and-idempotent-consumers.md)) |
+| A transfer that keeps failing, or an event the broker keeps refusing | Set aside after 5 attempts, so the others go on; an operator sends it back ([ADR 0035](docs/adr/0035-set-aside-what-keeps-failing.md)) |
+| A stored balance drifts from its postings | The nightly reconciliation finds it and keeps the difference; nothing is corrected automatically ([ADR 0036](docs/adr/0036-daily-ledger-reconciliation.md)) |
+| Someone makes the application run their SQL | It connects as a role that only works with rows: no `DROP`, no `ALTER`, no trigger switched off ([ADR 0033](docs/adr/0033-an-owner-role-and-an-application-role.md)) |
 | Someone changes the audit trail afterwards | Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE`; a keyed hash chain shows what got past them ([ADR 0026](docs/adr/0026-audit-log-fed-by-events.md), [ADR 0027](docs/adr/0027-audit-hash-chain-with-a-key-outside-the-database.md)) |
 
 ## Repository layout
@@ -78,6 +84,10 @@ src/
     Transfers/                    Domain / Application / Infrastructure / Contracts / Presentation
     Notifications/                Domain / Application / Infrastructure / Presentation
     Audit/                        Domain / Infrastructure
+tools/
+  Banking.Ops/                    operator command line: send dead letters back, release refused outbox messages
+db/
+  init/                           database roles and privileges, run once per server and database
 tests/
   Banking.UnitTests/              domain rules, no database
   Banking.ArchitectureTests/      dependency rules between modules and layers
@@ -98,7 +108,7 @@ dotnet build Banking.slnx
 dotnet test --solution Banking.slnx # integration tests start their own PostgreSQL, RabbitMQ and Valkey containers
 ```
 
-The database has two roles ([db/init](db/init), faz 5.6): `banking_owner` owns the schemas and tables and is used only by migrations; `banking_app` is what the API connects as, and may only work with rows (on `audit.records`, only add and read). The API cannot drop, alter or truncate a table, nor switch the audit triggers off, whatever SQL it is made to run. `docker compose up` creates both roles on a **fresh** volume; a volume from before 5.6 needs `docker compose down -v` once (or `db/init/*.sql` run by hand as the superuser).
+The database has two roles ([db/init](db/init), [ADR 0033](docs/adr/0033-an-owner-role-and-an-application-role.md)): `banking_owner` owns the schemas and tables and is used only by migrations; `banking_app` is what the API connects as, and may only work with rows (on `audit.records`, only add and read). The API cannot drop, alter or truncate a table, nor switch the audit triggers off, whatever SQL it is made to run. `docker compose up` creates both roles on a **fresh** volume; a volume from before phase 5 needs `docker compose down -v` once (or `db/init/*.sql` run by hand as the superuser).
 
 Migrations are applied as an explicit step, never at startup ([ADR 0010](docs/adr/0010-persistence-with-ef-core.md)), and as the owner. One command per database context:
 
@@ -126,13 +136,13 @@ dotnet user-secrets set "SeedTeller:Password" "<12+ characters: upper, lower, di
 dotnet run --project src/Banking.Api
 ```
 
-The API listens on `http://localhost:5104`. Liveness: `GET /health` or `/health/live` (no dependencies). Readiness: `GET /health/ready` (503 without PostgreSQL; `Degraded` but still 200 without RabbitMQ, since requests do not need it).
+The API listens on `http://localhost:5104`. Liveness: `GET /health` or `/health/live` (no dependencies). Readiness: `GET /health/ready` (503 without PostgreSQL; `Degraded` but still 200 without RabbitMQ or Valkey, since most requests do not need them; [ADR 0028](docs/adr/0028-health-liveness-and-readiness.md)).
 
-Logs go to the console (readable lines in Development, one JSON object per line elsewhere) and, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, over OTLP as well. `dotnet run` sets it to the Aspire Dashboard of `docker compose` (`launchSettings.json`): open `http://localhost:18888` and look under Structured logs. Each request is one event with its route, status, duration, user id and trace id; e-mail addresses are masked and secrets removed before any log leaves the process. Levels are set under `Serilog:MinimumLevel` in `appsettings.json`.
+Logs go to the console (readable lines in Development, one JSON object per line elsewhere) and, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, over OTLP as well. `dotnet run` sets it to the Aspire Dashboard of `docker compose` (`launchSettings.json`): open `http://localhost:18888` and look under Structured logs. Each request is one event with its route, status, duration, user id and trace id; e-mail addresses are masked and secrets removed before any log leaves the process. Levels are set under `Serilog:MinimumLevel` in `appsettings.json` ([ADR 0029](docs/adr/0029-logs-through-serilog-masked-and-sent-over-otlp.md)).
 
-Traces and metrics go the same way, with the OpenTelemetry SDK, under the same service: look under Traces and Metrics. A trace follows an event across the outbox and the broker: the outbox row keeps the request's `traceparent`, the relay publishes as its child and puts its own span into the message's headers, and each consumer continues from there, so `POST /accounts`, the publishing a second later and the Audit consumer's work are one trace. Health probes are not traced, nor are database commands made for no request or message (the relays' polling).
+Traces and metrics go the same way, with the OpenTelemetry SDK, under the same service: look under Traces and Metrics. A trace follows an event across the outbox and the broker: the outbox row keeps the request's `traceparent`, the relay publishes as its child and puts its own span into the message's headers, and each consumer continues from there, so `POST /accounts`, the publishing a second later and the Audit consumer's work are one trace. Health probes are not traced, nor are database commands made for no request or message (the relays' polling) ([ADR 0030](docs/adr/0030-traces-across-the-outbox-and-the-broker.md)).
 
-Besides what ASP.NET Core, Npgsql and the runtime measure, the bank has metrics of its own, all under `Banking.*`:
+Besides what ASP.NET Core, Npgsql and the runtime measure, the bank has metrics of its own, all under `Banking.*` ([ADR 0031](docs/adr/0031-what-the-bank-measures.md)):
 
 | Metric | What it tells |
 |---|---|
@@ -141,13 +151,15 @@ Besides what ASP.NET Core, Npgsql and the runtime measure, the bank has metrics 
 | `banking.outbox.set_aside` (`banking.module`) | Outbox messages the broker refused too often, waiting for a person; anything above 0 is an alarm |
 | `banking.consumer.dead_lettered` (`banking.consumer`, `error.type`) | Messages a consumer set aside in its dead letter queue |
 | `banking.audit.chain_intact` | 1 if the last verification found the audit chain intact, 0 if not; no value before the first one or after one that failed |
+| `banking.rate_limit.rejected` (`banking.rate_limit.policy`, `error.type`) | Requests refused by a rate limit (429), or refused because Valkey could not count them (503) |
+| `banking.rate_limit.unchecked` (`banking.rate_limit.policy`) | Requests let through unchecked while Valkey was down |
 | `banking.reconciliation.differences` | Differences the latest ledger reconciliation found; anything above 0 is an alarm; no value before the first run |
 
 Tags never carry an account, a user or a message id.
 
 ### Retention
 
-Rows that have outlived their use are removed every hour, 1000 at a time, by each module's own jobs (`Cleanup` settings):
+Rows that have outlived their use are removed every hour, 1000 at a time, by each module's own jobs (`Cleanup` settings, [ADR 0034](docs/adr/0034-retention-each-module-removes-its-own-rows.md)):
 
 | Table | Removed | After |
 |---|---|---|
@@ -174,7 +186,7 @@ dotnet run --project tools/Banking.Ops -- dead-letters replay notifications --me
 dotnet run --project tools/Banking.Ops -- outbox release ledger [--message <id>]          # refused outbox messages, set aside or waiting
 ```
 
-A dead letter goes back to its own consumer's queue only, not to every consumer of the event. A transfer set aside by the recovery job is given back with SQL for now: `UPDATE transfers.transfers SET recovery_attempts = 0, recovery_error = NULL, recovery_set_aside_at = NULL WHERE id = '...'`.
+A dead letter goes back to its own consumer's queue only, not to every consumer of the event ([ADR 0035](docs/adr/0035-set-aside-what-keeps-failing.md)). A transfer set aside by the recovery job is given back with SQL for now: `UPDATE transfers.transfers SET recovery_attempts = 0, recovery_error = NULL, recovery_set_aside_at = NULL WHERE id = '...'`.
 
 ### Reconciliation
 
@@ -184,11 +196,11 @@ Every night from 02:00 Turkish time (`Reconciliation:RunAt`, `Reconciliation:Tim
 2. Every account's stored balance is the sum of its postings, which are the source of truth.
 3. The books balance, per currency: the accounts that grow with debits (assets, expenses) hold as much as those that grow with credits (liabilities, income).
 
-It reads one snapshot of the ledger (a `REPEATABLE READ` transaction), accounts 1000 at a time, without blocking anyone who writes. What it read and every difference it found go to `ledger.reconciliation_runs` and `ledger.reconciliation_differences`, which the application may add to and read, never change. A difference is logged as critical and shows in `banking.reconciliation.differences`; nothing is corrected, a person looks at it. Every instance looks each minute whether the day is due; a PostgreSQL advisory lock and the unique day let one of them run it, once. An application that is down at 02:00 runs it when it is back, the same day.
+It reads one snapshot of the ledger (a `REPEATABLE READ` transaction), accounts 1000 at a time, without blocking anyone who writes. What it read and every difference it found go to `ledger.reconciliation_runs` and `ledger.reconciliation_differences`, which the application may add to and read, never change. A difference is logged as critical and shows in `banking.reconciliation.differences`; nothing is corrected, a person looks at it. Every instance looks each minute whether the day is due; a PostgreSQL advisory lock and the unique day let one of them run it, once. An application that is down at 02:00 runs it when it is back, the same day ([ADR 0036](docs/adr/0036-daily-ledger-reconciliation.md)).
 
 ### Rate limits
 
-Counted in Valkey (Redis protocol, BSD-licensed server), so every instance of the API counts against the same limit. Each check is one Lua script, run by Valkey as a single step and on Valkey's clock. A refused request gets `429` with `Retry-After` and `errorCode: "rate_limited"`.
+Counted in Valkey (Redis protocol, BSD-licensed server), so every instance of the API counts against the same limit. Each check is one Lua script, run by Valkey as a single step and on Valkey's clock. A refused request gets `429` with `Retry-After` and `errorCode: "rate_limited"` ([ADR 0032](docs/adr/0032-rate-limits-counted-in-valkey.md)).
 
 | Policy | Where | Limit | Counted per | Algorithm | Without Valkey |
 |---|---|---|---|---|---|
@@ -256,3 +268,13 @@ Errors are RFC 9457 problem details with a stable `errorCode` ([ADR 0013](docs/a
 | [0025](docs/adr/0025-notifications-module-fed-by-events.md) | Notifications: a module that learns everything from events |
 | [0026](docs/adr/0026-audit-log-fed-by-events.md) | Audit log: an append-only module fed by every event |
 | [0027](docs/adr/0027-audit-hash-chain-with-a-key-outside-the-database.md) | Audit hash chain: a keyed hash per record, with the key outside the database |
+| [0028](docs/adr/0028-health-liveness-and-readiness.md) | Health: liveness checks nothing, readiness checks only what a request needs |
+| [0029](docs/adr/0029-logs-through-serilog-masked-and-sent-over-otlp.md) | Logs: Serilog under ILogger, masked before they leave, sent over OTLP |
+| [0030](docs/adr/0030-traces-across-the-outbox-and-the-broker.md) | Traces: OpenTelemetry, carried across the outbox and the broker |
+| [0031](docs/adr/0031-what-the-bank-measures.md) | Metrics: what the bank measures, and when a value means "nobody knows" |
+| [0032](docs/adr/0032-rate-limits-counted-in-valkey.md) | Rate limits, counted in Valkey |
+| [0033](docs/adr/0033-an-owner-role-and-an-application-role.md) | Database roles: an owner for migrations, an application role that only works with rows |
+| [0034](docs/adr/0034-retention-each-module-removes-its-own-rows.md) | Retention: each module removes its own rows, in batches |
+| [0035](docs/adr/0035-set-aside-what-keeps-failing.md) | Set aside what keeps failing, and send it back with an operator tool |
+| [0036](docs/adr/0036-daily-ledger-reconciliation.md) | Daily ledger reconciliation: one snapshot, once a day, nothing corrected |
+| [0037](docs/adr/0037-idempotency-key-bound-to-the-operation.md) | The Idempotency-Key is bound to the operation: transfers and deposits take their id from it |

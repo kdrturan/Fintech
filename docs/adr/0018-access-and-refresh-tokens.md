@@ -48,6 +48,6 @@ The intended client is a mobile app, which should keep a customer signed in for 
 
 - **Logout and a removed role take effect late:** an access token lives up to 15 minutes, plus 30 seconds of skew, after either.
 - **A lost refresh response signs the customer out:** the app retries with the old token, which counts as reuse.
-- **No absolute session lifetime:** a customer who refreshes at least every 14 days stays signed in indefinitely. Real banks usually set a limit.
-- Used, expired and revoked rows are never deleted. Cleanup belongs with the other operational jobs (phase 5).
+- **No absolute session lifetime:** a customer who refreshes at least every 14 days stays signed in indefinitely. Real banks usually set a limit. *Closed in phase 5:* a session ends 30 days after sign-in ([ADR 0028](0028-health-liveness-and-readiness.md)).
+- Used, expired and revoked rows are never deleted. Cleanup belongs with the other operational jobs (phase 5). *Closed in phase 5:* ended sessions go 30 days after they end, with their refresh tokens ([ADR 0034](0034-retention-each-module-removes-its-own-rows.md)).
 - Rotating the signing key means every issued access token stops working at once. Publishing several keys with key ids (`kid`, a JWKS endpoint) is needed before keys are rotated in production, and at the latest when a second service validates tokens (phase 6).

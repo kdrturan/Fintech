@@ -35,7 +35,7 @@ The application log cannot answer it. Logs are sampled, rotated and deleted, and
 - **Each module writes its own audit rows in its own transaction:** immediate, but every module would either write into the `audit` schema ([ADR 0003](0003-modular-monolith-with-ledger-as-posting-engine.md)) or keep an audit table of its own, scattered across schemas.
 - **The application log (Serilog):** free, and the wrong tool, for the reasons above.
 - **Enforcing append-only only in code** (no update methods on the entity): one `ExecuteSql` or one script bypasses it.
-- **Database permissions alone** (the application's role may only `INSERT` and `SELECT`): the right production setup, and measured to work, but the application connects as the owner of the tables today. It is planned with the database roles of phase 5; the triggers protect until then.
+- **Database permissions alone** (the application's role may only `INSERT` and `SELECT`): the right production setup, and measured to work, but the application connects as the owner of the tables today. It is planned with the database roles of phase 5; the triggers protect until then. Done in phase 5, in addition to the triggers ([ADR 0033](0033-an-owner-role-and-an-application-role.md)).
 
 ## Consequences
 
@@ -43,6 +43,6 @@ The application log cannot answer it. Logs are sampled, rotated and deleted, and
 - A record arrives a moment after the change (eventual consistency), but always arrives: a committed change is always announced ([ADR 0022](0022-integration-events-through-a-transactional-outbox.md)).
 - A new module's events are audited from the first one.
 - **Known limitations:**
-  - **The owner of the table can switch the triggers off** (`ALTER TABLE ... DISABLE TRIGGER`) and change rows. Measured: a role with only `INSERT` and `SELECT` cannot. The hash chain ([ADR 0027](0027-audit-hash-chain-with-a-key-outside-the-database.md)) makes such a change visible; database roles (phase 5) prevent it.
+  - **The owner of the table can switch the triggers off** (`ALTER TABLE ... DISABLE TRIGGER`) and change rows. Measured: a role with only `INSERT` and `SELECT` cannot. The hash chain ([ADR 0027](0027-audit-hash-chain-with-a-key-outside-the-database.md)) makes such a change visible; database roles (phase 5) prevent it. *Closed in phase 5:* the application connects as a role that may only add and read records ([ADR 0033](0033-an-owner-role-and-an-application-role.md)).
   - **Records are kept forever;** there is no retention period yet. Banking law sets one, and personal data in old records will then need handling (KVKK).
   - **No API reads the audit log.** An auditor queries the database.

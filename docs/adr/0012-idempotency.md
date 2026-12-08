@@ -1,6 +1,6 @@
 # 0012. Idempotency: Idempotency-Key for HTTP, a unique key in the Ledger
 
-- **Status:** Accepted. Amended by [ADR 0020](0020-idempotency-keys-per-user.md): keys belong to the user who sent them, and `POST /accounts` requires one.
+- **Status:** Accepted. Amended by [ADR 0020](0020-idempotency-keys-per-user.md): keys belong to the user who sent them, and `POST /accounts` requires one. Amended by [ADR 0037](0037-idempotency-key-bound-to-the-operation.md): transfers and deposits take their id from the key, so a retry finds the operation after the key is gone.
 - **Date:** 2026-11-23
 
 ## Context
@@ -43,6 +43,6 @@ This ADR closes the gap left open in [ADR 0009](0009-double-entry-ledger-model.m
 - Clients must generate a key per attempt and reuse it for retries of that attempt.
 - After a replayed 500 the client does not learn the transfer id. It needs another way to see the outcome: since phase 3, the account history ([ADR 0021](0021-account-history-with-keyset-pages.md)).
 - The fingerprint compares bytes: the same request with different whitespace or property order counts as a different request (422). Real clients resend the same bytes.
-- Stored keys grow without limit. They must be kept at least 24 hours; a cleanup job is planned with the other operational jobs (phase 5).
-- If the process dies while a request holds a key, the filter never records an outcome; the key stays "in progress" and retries get 409 until it expires. The transfer itself is still finished by the recovery job. Known limitation until keys expire.
+- Stored keys grow without limit. They must be kept at least 24 hours; a cleanup job is planned with the other operational jobs (phase 5). *Closed in phase 5:* completed keys are removed after 24 hours ([ADR 0034](0034-retention-each-module-removes-its-own-rows.md)).
+- If the process dies while a request holds a key, the filter never records an outcome; the key stays "in progress" and retries get 409 until it expires. The transfer itself is still finished by the recovery job. Known limitation until keys expire. *Closed in phase 5:* such a key is given back after 10 minutes ([ADR 0034](0034-retention-each-module-removes-its-own-rows.md)), and a retry of a transfer or a deposit then finds what the first request did ([ADR 0037](0037-idempotency-key-bound-to-the-operation.md)).
 - Keys were global; since phase 3 they belong to the user who sent them ([ADR 0020](0020-idempotency-keys-per-user.md)).

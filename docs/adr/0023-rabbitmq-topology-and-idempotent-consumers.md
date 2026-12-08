@@ -48,12 +48,12 @@ The relays publish at least once ([ADR 0022](0022-integration-events-through-a-t
 - Nothing is lost silently: an event no queue wants waits in `unrouted`, and a message no retry fixes waits in a dead letter queue for a person.
 - Integration tests use a real RabbitMQ in a container, with an exchange per test class so classes do not see each other's messages ([ADR 0016](0016-integration-test-database-per-class.md)).
 - **Known limitations:**
-  - **No tool to send dead letters back.** Today a person moves them in the management UI or with a shovel. A small replay command is planned.
+  - **No tool to send dead letters back.** Today a person moves them in the management UI or with a shovel. A small replay command is planned. *Closed in phase 5:* `tools/Banking.Ops dead-letters replay` ([ADR 0035](0035-set-aside-what-keeps-failing.md)).
   - **A failing message holds up the messages behind it** for about 15 seconds, because the wait happens in the consumer.
   - **An outage longer than about 15 seconds dead-letters messages.** They are not lost, but someone has to send them back.
   - **No ordering:** a message that goes back to the queue goes to its end.
   - **Queue arguments cannot be changed in place:** changing `MaxDeliveries` makes the broker refuse the existing queue. In production such arguments belong in a broker policy.
   - **A consumer added later does not receive older events:** those waited in `unrouted`, not in its queue.
-  - **Inbox rows are never deleted** (phase 5).
+  - **Inbox rows are never deleted** (phase 5). *Closed in phase 5:* after 30 days, longer than a dead letter lives (14 days) ([ADR 0034](0034-retention-each-module-removes-its-own-rows.md)).
   - **The consumer's reconnect loop is not tested:** cutting a connection in a test needs a broker under the test's control.
-  - **Messages carry no trace context yet** (`traceparent`, phase 5 with OpenTelemetry).
+  - **Messages carry no trace context yet** (`traceparent`, phase 5 with OpenTelemetry). *Closed in phase 5:* [ADR 0030](0030-traces-across-the-outbox-and-the-broker.md).

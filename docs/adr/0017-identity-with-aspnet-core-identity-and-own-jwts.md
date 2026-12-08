@@ -39,6 +39,6 @@ Password storage, lockout and e-mail uniqueness are easy to get subtly wrong, an
 - **Known limitations:**
   - **Timing:** for an unknown e-mail no password is hashed, so the answer comes back a few milliseconds sooner. A careful attacker could tell which addresses exist. The fix is to hash a dummy password.
   - `auth.locked_out` is only ever returned for an address that exists, and `auth.email_taken` says so outright.
-  - **Lockout can be abused:** anyone who knows a customer's e-mail can lock them out for 15 minutes with five wrong passwords.
+  - **Lockout can be abused:** anyone who knows a customer's e-mail can lock them out for 15 minutes with five wrong passwords. *Closed in phase 5:* for an attacker with one address: the sign-in limit counts an e-mail and an address together and stops one attempt short of the lockout ([ADR 0032](0032-rate-limits-counted-in-valkey.md)). Many addresses can still reach it.
   - **Concurrent wrong passwords:** Identity protects the failure count with a concurrency stamp. Some of several simultaneous wrong attempts may not be counted.
   - Rate limiting (phase 5) slows down probing and closes the gap in the failure count. It does not stop the lockout abuse; that needs a different lockout rule, such as locking per address and source together.

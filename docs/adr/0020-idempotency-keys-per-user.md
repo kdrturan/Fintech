@@ -1,6 +1,6 @@
 # 0020. Idempotency keys belong to the user who sent them
 
-- **Status:** Accepted. Amends [ADR 0012](0012-idempotency.md).
+- **Status:** Accepted. Amends [ADR 0012](0012-idempotency.md). Amended by [ADR 0037](0037-idempotency-key-bound-to-the-operation.md): the user is part of the id a transfer or a deposit derives from its key.
 - **Date:** 2026-11-27
 
 ## Context
@@ -37,4 +37,4 @@ The ownership checks ([ADR 0019](0019-authorization-roles-and-account-ownership.
 - **Rolling back:** if two users have used the same key, the `Down` migration fails and its transaction rolls back, so no data is lost.
 - **A replay has no `Location` header**, only the stored status code and body. That has been true for transfers since ADR 0012 and is now visible for accounts too.
 - After a stored 500 on `POST /accounts`, a retry with a new key may open a second empty account. `GET /accounts` ([ADR 0021](0021-account-history-with-keyset-pages.md)) shows it.
-- Stored keys still grow without limit until the cleanup job (phase 5).
+- Stored keys still grow without limit until the cleanup job (phase 5). *Closed in phase 5:* [ADR 0034](0034-retention-each-module-removes-its-own-rows.md).

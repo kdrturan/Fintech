@@ -1,6 +1,6 @@
 # 0008. Identifiers: UUIDv7 and strongly typed ids
 
-- **Status:** Accepted
+- **Status:** Accepted. [ADR 0037](0037-idempotency-key-bound-to-the-operation.md) derives the ids of transfers created through the API, and the Ledger keys of deposits, from the Idempotency-Key: they are UUIDv8.
 - **Date:** 2026-10-12
 
 ## Context

@@ -44,7 +44,7 @@ That second hole is **BOLA** (Broken Object Level Authorization), first in the O
 - Accounts opened before ownership existed have no owner, so nobody can reach them through the API.
 - **Order inside the Ledger:** ownership is checked before the idempotency key. A transfer still `Pending` when the migration ran (it has no real requester) fails even if its money had moved. Pending transfers must be finished before such a release.
 - **Known limitations:**
-  - **401 and 403 from the authorization middleware have no `errorCode`.** They are problem details, but [ADR 0013](0013-http-api-layer.md) promises an `errorCode` on every error.
+  - **401 and 403 from the authorization middleware have no `errorCode`.** They are problem details, but [ADR 0013](0013-http-api-layer.md) promises an `errorCode` on every error. *Closed in phase 5:* `auth.unauthenticated`, `auth.token_expired` and `auth.forbidden` ([ADR 0028](0028-health-liveness-and-readiness.md)).
   - **The teller who paid cash in is not recorded** on the journal entry. A real bank needs it; the audit log comes with phase 4. *Closed in phase 4:* the `ledger.cash_deposited.v1` event carries the teller's id, and the audit log records the teller as the deposit's actor ([ADR 0024](0024-what-modules-announce.md), [ADR 0026](0026-audit-log-fed-by-events.md)).
   - The recipient of a transfer sees its `operationId` in their account history, but `GET /transfers/{id}` answers them 404.
   - A deposit's response shows the teller the account's balance.

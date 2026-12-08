@@ -12,7 +12,7 @@
 - **Double entry.** Money moves through a `JournalEntry` of at least two `Posting`s. Total debits equal total credits, all in one currency. An entry that does not balance cannot be created.
 - **A posting is an account, a `Direction` (Debit or Credit) and a positive amount.** The direction carries the sign.
 - **Account types follow accounting.** Customer accounts are **liabilities** (the bank owes the deposit), so credits increase them. The bank's cash and clearing accounts are **assets**, increased by debits. Fees go to an **income** account.
-- **The balance is stored** on the account and changed in the same transaction as the postings. The postings are the source of truth; a daily reconciliation job will check that the balance equals the sum of the postings.
+- **The balance is stored** on the account and changed in the same transaction as the postings. The postings are the source of truth; a daily reconciliation job will check that the balance equals the sum of the postings. *Closed in phase 5:* it does, every night ([ADR 0036](0036-daily-ledger-reconciliation.md)).
 - **Customer accounts cannot go negative** (insufficient funds is a `Result` failure). The bank's internal accounts can. Overdraft (KMH) is a later feature.
 - **Entries are immutable.** A mistake is corrected with a reversing entry, never by editing or deleting.
 - Each entry carries an **idempotency key**. Posting a key that was already posted must return the original result instead of posting again. The domain cannot see past entries, so this is enforced by a unique constraint in the database in phase 2; **until then, posting the same entry twice applies it twice.**

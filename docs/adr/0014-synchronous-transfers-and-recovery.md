@@ -27,13 +27,13 @@ The intent is recorded first on purpose. If the process dies after the Ledger mo
 ## Alternatives considered
 
 - **Asynchronous transfers** (202 Accepted, a worker does the rest, the client polls): the model for transfers that leave the bank (EFT, FAST), where the outcome takes time. For transfers inside the bank it only adds latency and polling.
-- **Hangfire or Quartz.NET for the job:** scheduling, dashboards and history out of the box, but a dependency and tables of their own for one periodic task. To be reconsidered with the reconciliation job (phase 5).
+- **Hangfire or Quartz.NET for the job:** scheduling, dashboards and history out of the box, but a dependency and tables of their own for one periodic task. To be reconsidered with the reconciliation job (phase 5). Reconsidered: the reconciliation is a `BackgroundService` too ([ADR 0036](0036-daily-ledger-reconciliation.md)).
 - **No recovery, let support fix stuck transfers by hand:** acceptable only if crashes are rare and someone watches for them; the money has already moved, so the customer sees a wrong status until then.
 
 ## Consequences
 
 - A crash between the steps delays a transfer's status by up to `StuckAfter` plus `Interval`; the money is never moved twice. Together with the stored 500 ([ADR 0012](0012-idempotency.md)), a retry after such a crash creates nothing either.
 - The job holds its row locks while it calls the Ledger, which is why rounds are small.
-- **A round is all or nothing.** If one transfer throws, the round rolls back the status changes of the whole batch (the Ledger posts stay, and are returned again on the next round). A transfer that throws every time blocks its batch on every round. Known limitation; the fix is to process and save each transfer separately and set a repeatedly failing one aside.
+- **A round is all or nothing.** If one transfer throws, the round rolls back the status changes of the whole batch (the Ledger posts stay, and are returned again on the next round). A transfer that throws every time blocks its batch on every round. Known limitation; the fix is to process and save each transfer separately and set a repeatedly failing one aside. *Closed in phase 5:* exactly that, after 5 attempts ([ADR 0035](0035-set-aside-what-keeps-failing.md)).
 - The job is tested directly (`StuckTransferRecovery.RunOnceAsync`): stuck before the post, stuck after the post, several in one round, failed transfers never retried, young transfers left alone, and a crash after the post followed by a retry with the same key (`CrashAfterPostingTests`). The background loop is switched off in tests. Nothing tests two instances at once; `SKIP LOCKED` is covered by reasoning, not by a test.
-- The settings are not validated yet; a `StuckAfter` of zero would race with running requests. `ValidateOnStart` is a small follow-up.
+- The settings are not validated yet; a `StuckAfter` of zero would race with running requests. `ValidateOnStart` is a small follow-up. *Closed in phase 5:* wrong settings stop the application from starting ([ADR 0028](0028-health-liveness-and-readiness.md)).
