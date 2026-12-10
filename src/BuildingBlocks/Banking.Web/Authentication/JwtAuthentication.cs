@@ -3,7 +3,10 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 
 namespace Banking.Web.Authentication;
@@ -15,6 +18,15 @@ public static class JwtAuthentication
 
     public const string RoleClaim = "role";
 
+    /// <summary>The HTTP client a service that reads <see cref="JwtSettings.JwksUrl"/> fetches the keys with.</summary>
+    public const string JwksClientName = "Banking.Jwks";
+
+    /// <summary>
+    /// How often a service that reads the JWKS fetches it even when nothing asks it to. A token that names an unknown
+    /// key makes it fetch sooner; this is the longest an added key stays unseen.
+    /// </summary>
+    public static readonly TimeSpan JwksRefreshInterval = TimeSpan.FromHours(1);
+
     /// <summary>
     /// Accepts access tokens issued by the Identity module, and makes every endpoint require one unless it is marked
     /// <c>[AllowAnonymous]</c>. Settings are checked when the application starts, not here, so tools that build the
@@ -24,22 +36,42 @@ public static class JwtAuthentication
     {
         services.AddOptions<JwtSettings>()
             .Bind(configuration.GetSection(JwtSettings.SectionName))
-            .Validate(settings => !string.IsNullOrWhiteSpace(settings.Issuer) && !string.IsNullOrWhiteSpace(settings.Audience), "Jwt:Issuer and Jwt:Audience must be configured.")
-            .Validate(settings => settings.HasUsableSigningKey(), "Jwt:SigningKey must be a base64 PKCS#8 RSA private key of at least 2048 bits. See the README.")
             .ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<JwtSettings>, JwtSettingsValidation>());
+
+        // Used only with Jwt:JwksUrl. Connections are renewed every few minutes, so a moved issuer is found again.
+        services.AddHttpClient(JwksClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) });
 
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
 
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
-            .Configure<IOptions<JwtSettings>>((options, jwt) =>
+            .Configure<IOptions<JwtSettings>, IHttpClientFactory>((options, jwt, httpClients) =>
             {
+                var settings = jwt.Value;
+
+                // Where tokens are issued the keys are at hand; a service that only checks tokens fetches them.
+                if (settings.JwksUrl is not null)
+                {
+                    options.ConfigurationManager = new ConfigurationManager<OpenIdConnectConfiguration>(
+                        settings.JwksUrl.AbsoluteUri,
+                        new JwksRetriever(settings.Issuer),
+                        new HttpDocumentRetriever(httpClients.CreateClient(JwksClientName)) { RequireHttps = !settings.AllowHttpJwks })
+                    {
+                        AutomaticRefreshInterval = JwksRefreshInterval,
+                    };
+                }
+
                 // Keep "sub" and "role" as they are in the token instead of renaming them to long XML claim URIs.
                 options.MapInboundClaims = false;
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
-                    ValidIssuer = jwt.Value.Issuer,
-                    ValidAudience = jwt.Value.Audience,
-                    IssuerSigningKey = jwt.Value.CreateValidationKey(),
+                    ValidIssuer = settings.Issuer,
+                    ValidAudience = settings.Audience,
+
+                    // Each key carries its id, so a token's "kid" picks its key. A token without one (issued before
+                    // phase 6, for 15 minutes at most) is tried against every key.
+                    IssuerSigningKeys = settings.LocalValidationKeys(),
 
                     // Only the algorithm we sign with. Without this, a token signed by the same key with another RSA
                     // algorithm, such as PS256, would be accepted too.

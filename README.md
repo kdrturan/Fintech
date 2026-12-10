@@ -157,6 +157,24 @@ Besides what ASP.NET Core, Npgsql and the runtime measure, the bank has metrics 
 
 Tags never carry an account, a user or a message id.
 
+### Signing keys
+
+Access tokens are signed with `Jwt:SigningKey`. Each token names its key in the `kid` header: the key's RFC 7638 thumbprint, a hash of its public half, so no id is configured by hand. The public halves are published at `GET /.well-known/jwks.json`, and a service that only checks tokens is given `Jwt:JwksUrl` instead of a key: it can check a token, never make one. Over plain http only with `Jwt:AllowHttpJwks`, between services on a private network.
+
+A key is replaced in three steps, and nobody is signed out:
+
+1. **Publish the next key.** Every instance gets its public half in `Jwt:AdditionalPublicKeys:0`. It is accepted and published, and signs nothing yet. Wait until every instance runs with it, and an hour for services that cache the key set.
+2. **Sign with it.** `Jwt:SigningKey` becomes the next key; the previous key's public half moves to `Jwt:AdditionalPublicKeys:0`, so its tokens stay valid.
+3. **Remove the previous key** once its last token has expired (15 minutes after the last instance took step 2).
+
+```powershell
+$next = [System.Security.Cryptography.RSA]::Create(2048)
+[Convert]::ToBase64String($next.ExportSubjectPublicKeyInfo())   # its public half, for step 1
+[Convert]::ToBase64String($next.ExportPkcs8PrivateKey())        # the private key, for step 2 only
+```
+
+The application does not start with a key that cannot be read, one shorter than 2048 bits, a key listed twice, or both a signing key and a JWKS URL.
+
 ### Retention
 
 Rows that have outlived their use are removed every hour, 1000 at a time, by each module's own jobs (`Cleanup` settings, [ADR 0034](docs/adr/0034-retention-each-module-removes-its-own-rows.md)):
@@ -217,7 +235,7 @@ The OpenAPI document is served at `/openapi/v1.json` in Development. `src/Bankin
 
 ## API
 
-Every endpoint needs `Authorization: Bearer <access token>` except register, login and refresh.
+Every endpoint needs `Authorization: Bearer <access token>` except register, login, refresh and the key set.
 
 | Endpoint | Does | Idempotency-Key |
 |---|---|---|
@@ -226,6 +244,7 @@ Every endpoint needs `Authorization: Bearer <access token>` except register, log
 | `POST /auth/refresh` | Exchanges a refresh token for a new pair; a reused one ends the session | |
 | `POST /auth/logout` | Ends the session of a refresh token | |
 | `GET /me` | Who the token belongs to | |
+| `GET /.well-known/jwks.json` | The public keys access tokens are signed with (JWKS), for services that check tokens | |
 | `POST /accounts` | Opens an account in a currency (customers) | required |
 | `GET /accounts` | Lists the caller's own accounts | |
 | `GET /accounts/{id}` | Returns the account and its balance (its owner) | |

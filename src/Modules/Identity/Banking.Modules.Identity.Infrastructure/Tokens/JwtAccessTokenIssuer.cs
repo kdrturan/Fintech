@@ -7,7 +7,9 @@ using Microsoft.IdentityModel.Tokens;
 namespace Banking.Modules.Identity.Infrastructure.Tokens;
 
 /// <summary>
-/// Issues RS256-signed JWTs. Signing needs the private key; checking a signature needs only the public half.
+/// Issues RS256-signed JWTs. Signing needs the private key; checking a signature needs only the public half, which the
+/// API publishes at <c>/.well-known/jwks.json</c>. The token's header names the key by its id (<c>kid</c>), so a key
+/// can be replaced while tokens signed by the old one are still valid (ADR 0038).
 /// The token carries the user id and roles only: its payload is readable by anyone who holds it.
 /// </summary>
 internal sealed class JwtAccessTokenIssuer : IAccessTokenIssuer
@@ -31,8 +33,20 @@ internal sealed class JwtAccessTokenIssuer : IAccessTokenIssuer
         // at once, and RSA objects are not documented as thread-safe. Parameters are plain data, safe to share.
         using var rsa = RSA.Create();
         rsa.ImportPkcs8PrivateKey(Convert.FromBase64String(_options.SigningKey), out _);
-        _credentials = new SigningCredentials(new RsaSecurityKey(rsa.ExportParameters(includePrivateParameters: true)), SecurityAlgorithms.RsaSha256);
+        var key = new RsaSecurityKey(rsa.ExportParameters(includePrivateParameters: true))
+        {
+            KeyId = KeyId(rsa.ExportParameters(includePrivateParameters: false)),
+        };
+        _credentials = new SigningCredentials(key, SecurityAlgorithms.RsaSha256);
     }
+
+    /// <summary>
+    /// The RFC 7638 thumbprint of the public key, base64url: the same id <c>Banking.Web</c> gives the key when it checks
+    /// and publishes it. This module cannot use that code (Infrastructure does not see the web building blocks), so the
+    /// one line is repeated; an integration test holds the two together.
+    /// </summary>
+    internal static string KeyId(RSAParameters publicParameters) =>
+        Base64UrlEncoder.Encode(JsonWebKeyConverter.ConvertFromRSASecurityKey(new RsaSecurityKey(publicParameters)).ComputeJwkThumbprint());
 
     public AccessToken Issue(Guid userId, IReadOnlyList<string> roles)
     {
