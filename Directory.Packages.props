@@ -64,6 +64,11 @@
     <PackageVersion Include="RabbitMQ.Client" Version="7.3.0" />
   </ItemGroup>
 
+  <ItemGroup Label="E-mail">
+    <!-- MIT. The SMTP client Microsoft recommends over System.Net.Mail.SmtpClient, which it no longer develops. -->
+    <PackageVersion Include="MailKit" Version="5.1.0" />
+  </ItemGroup>
+
   <ItemGroup Label="Data">
     <PackageVersion Include="Npgsql" Version="10.0.3" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />

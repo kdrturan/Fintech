@@ -12,11 +12,13 @@ public static class OpsCommands
               Sends a consumer's dead letters back to its queue, all of them or one.
           dotnet run --project tools/Banking.Ops -- outbox release <module> [--message <id>]
               Gives outbox messages the broker refused back to the relay, all of the module's or one.
+          dotnet run --project tools/Banking.Ops -- notifications release [--notification <id>]
+              Gives notifications that could not be sent back to the delivery, all of them or one.
 
         Settings come from the environment, under the names the API reads:
           ConnectionStrings__RabbitMq   for dead-letters, such as amqp://user:password@localhost:5672/
           RabbitMq__Exchange            for dead-letters, such as banking.events
-          ConnectionStrings__Banking    for outbox
+          ConnectionStrings__Banking    for outbox and notifications
         """;
 
     /// <param name="args">The command line.</param>
@@ -56,22 +58,36 @@ public static class OpsCommands
                     return 0;
                 }
 
+            case ["notifications", "release", .. var rest] when TryId(rest, "--notification", out var notificationId):
+                {
+                    if (Missing(setting, output, "ConnectionStrings__Banking", out var database))
+                    {
+                        return 2;
+                    }
+
+                    var released = await NotificationRelease.ReleaseAsync(database, notificationId, cancellationToken);
+                    await output.WriteLineAsync($"{released} notification(s) given back to the delivery.");
+                    return 0;
+                }
+
             default:
                 await output.WriteLineAsync(Usage);
                 return 2;
         }
     }
 
-    /// <summary>Nothing after the name, or <c>--message</c> and a message id.</summary>
-    private static bool TryMessage(string[] rest, out Guid? messageId)
+    private static bool TryMessage(string[] rest, out Guid? messageId) => TryId(rest, "--message", out messageId);
+
+    /// <summary>Nothing more on the command line, or the option and an id.</summary>
+    private static bool TryId(string[] rest, string option, out Guid? id)
     {
-        messageId = null;
+        id = null;
         switch (rest)
         {
             case []:
                 return true;
-            case ["--message", var text] when Guid.TryParse(text, out var id):
-                messageId = id;
+            case [var name, var text] when name == option && Guid.TryParse(text, out var parsed):
+                id = parsed;
                 return true;
             default:
                 return false;

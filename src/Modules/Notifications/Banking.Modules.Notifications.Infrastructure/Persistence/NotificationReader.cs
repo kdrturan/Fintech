@@ -24,7 +24,7 @@ internal sealed class NotificationReader(NotificationsDbContext db) : INotificat
                 notification.Id,
                 notification.Kind,
                 notification.Text,
-                EF.Property<DateTimeOffset>(notification, "CreatedAt")))
+                EF.Property<DateTimeOffset>(notification, NotificationConfiguration.CreatedAtColumn)))
             .ToListAsync(cancellationToken);
     }
 }

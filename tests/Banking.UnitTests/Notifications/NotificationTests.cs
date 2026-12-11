@@ -71,4 +71,49 @@ public sealed class NotificationTests
     {
         Should.Throw<ArgumentException>(() => Notification.SessionRevoked(Guid.CreateVersion7(), Guid.Empty));
     }
+
+    [Fact]
+    public void Every_kind_has_a_subject_of_its_own_without_an_amount_or_an_account()
+    {
+        // A locked phone shows the subject to whoever looks at it.
+        var subjects = new[]
+        {
+            Notification.MoneyIn(Guid.CreateVersion7(), User, Account, 250m, "TRY"),
+            Notification.MoneyOut(Guid.CreateVersion7(), User, Account, 250m, "TRY"),
+            Notification.TransferFailed(Guid.CreateVersion7(), User, 250m, "TRY", "ledger.insufficient_funds"),
+            Notification.SessionRevoked(Guid.CreateVersion7(), User),
+        }.Select(notification => notification.Subject).ToList();
+
+        subjects.Distinct().Count().ShouldBe(Enum.GetValues<NotificationKind>().Length);
+        subjects.ShouldAllBe(subject => !subject.Any(char.IsDigit) && !subject.Contains("a1b2"));
+    }
+
+    [Fact]
+    public void Each_failed_delivery_doubles_the_wait_and_the_last_one_sets_it_aside()
+    {
+        var at = new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+        var notification = Notification.SessionRevoked(Guid.CreateVersion7(), User);
+
+        foreach (var minutes in new[] { 1, 2, 4, 8 })
+        {
+            notification.DeliveryFailed("RecipientNotAccepted 550", at, 5, TimeSpan.FromMinutes(1)).ShouldBeFalse();
+            notification.NextDeliveryAt.ShouldBe(at.AddMinutes(minutes));
+        }
+
+        notification.DeliveryFailed("RecipientNotAccepted 550", at, 5, TimeSpan.FromMinutes(1)).ShouldBeTrue();
+        notification.DeliveryAttempts.ShouldBe(5);
+        notification.NextDeliveryAt.ShouldBeNull();
+        notification.DeliverySetAsideAt.ShouldBe(at);
+        notification.DeliveredAt.ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_long_delivery_error_is_cut_to_what_its_column_takes()
+    {
+        var notification = Notification.SessionRevoked(Guid.CreateVersion7(), User);
+
+        notification.DeliveryFailed(new string('x', 5000), DateTimeOffset.UtcNow, 5, TimeSpan.FromMinutes(1));
+
+        notification.DeliveryError!.Length.ShouldBe(Notification.MaxDeliveryErrorLength);
+    }
 }

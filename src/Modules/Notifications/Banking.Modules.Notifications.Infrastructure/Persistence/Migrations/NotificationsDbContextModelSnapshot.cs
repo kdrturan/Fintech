@@ -18,7 +18,7 @@ namespace Banking.Modules.Notifications.Infrastructure.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("notifications")
-                .HasAnnotation("ProductVersion", "10.0.13")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -67,6 +67,23 @@ namespace Banking.Modules.Notifications.Infrastructure.Persistence.Migrations
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
 
+                    b.Property<DateTimeOffset?>("DeliveredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("delivered_at");
+
+                    b.Property<int>("DeliveryAttempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("delivery_attempts");
+
+                    b.Property<string>("DeliveryError")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("delivery_error");
+
+                    b.Property<DateTimeOffset?>("DeliverySetAsideAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("delivery_set_aside_at");
+
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid")
                         .HasColumnName("id");
@@ -80,6 +97,10 @@ namespace Banking.Modules.Notifications.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("MessageId")
                         .HasColumnType("uuid")
                         .HasColumnName("message_id");
+
+                    b.Property<DateTimeOffset?>("NextDeliveryAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_delivery_at");
 
                     b.Property<string>("Text")
                         .IsRequired()
@@ -97,6 +118,10 @@ namespace Banking.Modules.Notifications.Infrastructure.Persistence.Migrations
                     b.HasIndex("Id")
                         .IsUnique()
                         .HasDatabaseName("ix_notifications_id");
+
+                    b.HasIndex("Position")
+                        .HasDatabaseName("ix_notifications_undelivered")
+                        .HasFilter("delivered_at IS NULL AND delivery_set_aside_at IS NULL");
 
                     b.HasIndex("UserId", "Position")
                         .HasDatabaseName("ix_notifications_user_id_position");

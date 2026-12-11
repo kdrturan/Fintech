@@ -58,6 +58,14 @@ services:
       timeout: 3s
       retries: 10
 
+  # Takes every e-mail the API sends and delivers none: they are read at http://localhost:8025
+  # Development only: no sign-in and no encryption, so it listens on this machine alone.
+  mailpit:
+    image: axllent/mailpit:v1.34
+    ports:
+      - "127.0.0.1:${SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
+
   # Logs, traces and metrics: whatever the API sends over OTLP. UI: http://localhost:18888
   # Development only: it keeps the telemetry in memory, and the UI is open without signing in, so it listens on this
   # machine alone.

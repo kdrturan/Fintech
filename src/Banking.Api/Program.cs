@@ -74,7 +74,7 @@ builder.Services.AddIdempotency(connectionString);
 builder.Services.AddIdentityModule(connectionString, builder.Configuration);
 builder.Services.AddLedgerModule(connectionString, builder.Configuration);
 builder.Services.AddTransfersModule(connectionString, builder.Configuration);
-builder.Services.AddNotificationsModule(connectionString);
+builder.Services.AddNotificationsModule(connectionString, builder.Configuration);
 builder.Services.AddAuditModule(connectionString, builder.Configuration);
 
 // Rows past their retention, removed in batches by each module's own jobs (faz-5-kararlar §8).

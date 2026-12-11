@@ -6,6 +6,12 @@
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
   </ItemGroup>
 
+  <ItemGroup Label="Delivery">
+    <PackageReference Include="MailKit" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+  </ItemGroup>
+
   <!-- Other modules' contracts only: everything this module knows, it learns from their events. See docs/adr/0003. -->
   <ItemGroup>
     <ProjectReference Include="..\Banking.Modules.Notifications.Application\Banking.Modules.Notifications.Application.csproj" />

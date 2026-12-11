@@ -8,6 +8,8 @@ internal sealed class NotificationConfiguration : IEntityTypeConfiguration<Notif
 {
     public const string PositionColumn = "Position";
 
+    public const string CreatedAtColumn = "CreatedAt";
+
     public void Configure(EntityTypeBuilder<Notification> builder)
     {
         builder.ToTable("notifications");
@@ -25,7 +27,14 @@ internal sealed class NotificationConfiguration : IEntityTypeConfiguration<Notif
         builder.Property(notification => notification.MessageId);
         builder.Property(notification => notification.Kind).HasConversion<string>().HasMaxLength(30);
         builder.Property(notification => notification.Text).HasMaxLength(500);
-        builder.Property<DateTimeOffset>("CreatedAt").HasDefaultValueSql("now()");
+        builder.Property<DateTimeOffset>(CreatedAtColumn).HasDefaultValueSql("now()");
+
+        builder.Property(notification => notification.DeliveryError).HasMaxLength(Notification.MaxDeliveryErrorLength);
+
+        // The delivery only ever looks for what still waits; delivered rows and rows set aside stay out of this index.
+        builder.HasIndex(PositionColumn)
+            .HasDatabaseName("ix_notifications_undelivered")
+            .HasFilter("delivered_at IS NULL AND delivery_set_aside_at IS NULL");
 
         // GET /notifications reads one user's rows, newest first, a page at a time: this index walks backwards from the cursor.
         builder.HasIndex(nameof(Notification.UserId), PositionColumn);

@@ -5,11 +5,13 @@ namespace Banking.Modules.Notifications.Domain;
 
 /// <summary>
 /// A message to one user about something that happened to them, worded for them, in Turkish. It says no more than the
-/// user needs (KVKK): an account appears only as its last four characters, and nobody else is named. It is stored as
-/// sent, so the list the user reads is what they were told.
+/// user needs (KVKK): an account appears only as its last four characters, and nobody else is named. It is stored first
+/// and sent afterwards, from the stored row, so the list the user reads is what they were told.
 /// </summary>
 public sealed class Notification
 {
+    public const int MaxDeliveryErrorLength = 200;
+
     // Turkish style, whatever the server's culture: 1.250,50. Built by hand so that it does not depend on the ICU data of
     // the machine (a container may have none).
     private static readonly NumberFormatInfo TurkishNumbers = new() { NumberDecimalSeparator = ",", NumberGroupSeparator = "." };
@@ -35,6 +37,33 @@ public sealed class Notification
     /// <summary>The event it was made from, so that a notification can be traced back to what caused it.</summary>
     public Guid MessageId { get; }
 
+    /// <summary>
+    /// The subject line of its e-mail. No amount and no account: a phone shows subjects on its locked screen.
+    /// </summary>
+    public string Subject => Kind switch
+    {
+        NotificationKind.MoneyIn => "Hesabınıza para geldi",
+        NotificationKind.MoneyOut => "Hesabınızdan para çıktı",
+        NotificationKind.TransferFailed => "Transferiniz gerçekleşmedi",
+        NotificationKind.SessionRevoked => "Güvenlik uyarısı: bir oturumunuz kapatıldı",
+        _ => "Bildiriminiz var",
+    };
+
+    /// <summary>When the mail server took it; null while it waits. Taken by the server, not necessarily read by the user.</summary>
+    public DateTimeOffset? DeliveredAt { get; private set; }
+
+    /// <summary>How often sending this notification failed. An unreachable mail server is not counted: that is not its fault.</summary>
+    public int DeliveryAttempts { get; private set; }
+
+    /// <summary>Why it failed the last time, as a short code. Never the server's own words: those often repeat the address.</summary>
+    public string? DeliveryError { get; private set; }
+
+    /// <summary>After a failure it is left alone until then, longer after every failure.</summary>
+    public DateTimeOffset? NextDeliveryAt { get; private set; }
+
+    /// <summary>Set once it has failed too often: it is not sent any more until a person gives it back (Banking.Ops).</summary>
+    public DateTimeOffset? DeliverySetAsideAt { get; private set; }
+
     public static Notification MoneyIn(Guid messageId, Guid userId, Guid accountId, decimal amount, string currency) =>
         Create(messageId, userId, NotificationKind.MoneyIn, $"{Mask(accountId)} ile biten hesabınıza {Format(amount, currency)} geldi.");
 
@@ -51,6 +80,30 @@ public sealed class Notification
 
     public static Notification SessionRevoked(Guid messageId, Guid userId) =>
         Create(messageId, userId, NotificationKind.SessionRevoked, "Güvenlik nedeniyle bir oturumunuz kapatıldı. O cihazda yeniden giriş yapmanız gerekecek.");
+
+    /// <summary>The mail server has taken it. The first time stands.</summary>
+    public void MarkDelivered(DateTimeOffset at) => DeliveredAt ??= at;
+
+    /// <summary>
+    /// Sending it failed once more. The next attempt waits <paramref name="retryDelay"/>, doubled after every further
+    /// failure. Returns true if this was the last attempt allowed and the notification is now set aside.
+    /// </summary>
+    public bool DeliveryFailed(string error, DateTimeOffset at, int maxAttempts, TimeSpan retryDelay)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+
+        DeliveryAttempts++;
+        DeliveryError = error.Length <= MaxDeliveryErrorLength ? error : error[..MaxDeliveryErrorLength];
+        if (DeliveryAttempts < maxAttempts)
+        {
+            NextDeliveryAt = at + retryDelay * Math.Pow(2, DeliveryAttempts - 1);
+            return false;
+        }
+
+        NextDeliveryAt = null;
+        DeliverySetAsideAt = at;
+        return true;
+    }
 
     /// <summary>The last four characters of the account's id: enough for the customer to recognise it, too little for anyone else.</summary>
     public static string Mask(Guid accountId) => accountId.ToString("N")[^4..];

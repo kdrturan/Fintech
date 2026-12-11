@@ -1,7 +1,6 @@
 using Banking.Messaging.Inbox;
 using Banking.Modules.Identity.Contracts;
 using Banking.Modules.Ledger.Contracts;
-using Banking.Modules.Notifications.Application.Abstractions;
 using Banking.Modules.Notifications.Domain;
 using Banking.Modules.Notifications.Infrastructure.Persistence;
 using Banking.Modules.Transfers.Contracts;
@@ -12,8 +11,10 @@ namespace Banking.Modules.Notifications.Infrastructure.Messaging;
 /// Turns the events this module listens to into notifications. Everything it needs is in the event: the Ledger names
 /// the owner of an account, so nobody is asked. That keeps this module free of calls to the others, ready to become a
 /// service of its own (phase 6). The inbox makes sure each event is handled once.
+/// It only stores them, in the inbox's transaction: an e-mail cannot be rolled back, so none is sent before the commit.
+/// <see cref="Delivery.NotificationDelivery"/> sends the stored rows.
 /// </summary>
-internal sealed class NotificationsHandler(NotificationsDbContext db, INotificationSender sender) : IMessageHandler<NotificationsDbContext>
+internal sealed class NotificationsHandler(NotificationsDbContext db) : IMessageHandler<NotificationsDbContext>
 {
     /// <summary>The routing keys the consumer's queue is bound to. Only these reach <see cref="HandleAsync"/>.</summary>
     public static readonly string[] Listens =
@@ -24,7 +25,7 @@ internal sealed class NotificationsHandler(NotificationsDbContext db, INotificat
         SessionRevokedForReuse.EventType,
     ];
 
-    public async Task HandleAsync(IncomingMessage message, CancellationToken cancellationToken)
+    public Task HandleAsync(IncomingMessage message, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(message);
 
@@ -40,10 +41,7 @@ internal sealed class NotificationsHandler(NotificationsDbContext db, INotificat
         }
 
         db.Notifications.Add(notification);
-
-        // Before the commit, so a failed commit sends again when the message comes back: a user may get a message twice,
-        // never none. A real provider will need sending after the commit, from the stored rows (see the 4.5 guide).
-        await sender.SendAsync(notification, cancellationToken);
+        return Task.CompletedTask;
     }
 
     private static Notification Notify(IncomingMessage message) => message.Type switch

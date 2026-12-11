@@ -59,7 +59,7 @@ public sealed class PostgresFixture : IAsyncLifetime
             .AddIdentityModule(template, new ConfigurationBuilder().Build())
             .AddLedgerModule(template, new ConfigurationBuilder().Build())
             .AddTransfersModule(template, new ConfigurationBuilder().Build())
-            .AddNotificationsModule(template)
+            .AddNotificationsModule(template, new ConfigurationBuilder().Build())
             .AddAuditModule(template, new ConfigurationBuilder().Build())
             .BuildServiceProvider();
 

@@ -65,6 +65,7 @@ Module boundaries are enforced by [architecture tests](tests/Banking.Architectur
 | The money moved but the broker is down | The event waits in the module's outbox, written in the same transaction, until the broker is back ([ADR 0022](docs/adr/0022-integration-events-through-a-transactional-outbox.md)) |
 | An event arrives twice | Each consumer's inbox handles it once ([ADR 0023](docs/adr/0023-rabbitmq-topology-and-idempotent-consumers.md)) |
 | A transfer that keeps failing, or an event the broker keeps refusing | Set aside after 5 attempts, so the others go on; an operator sends it back ([ADR 0035](docs/adr/0035-set-aside-what-keeps-failing.md)) |
+| The mail server is down, or the process dies while sending | A notification is stored first and sent from its row by a job of its own: late, perhaps twice, never lost |
 | A stored balance drifts from its postings | The nightly reconciliation finds it and keeps the difference; nothing is corrected automatically ([ADR 0036](docs/adr/0036-daily-ledger-reconciliation.md)) |
 | Someone makes the application run their SQL | It connects as a role that only works with rows: no `DROP`, no `ALTER`, no trigger switched off ([ADR 0033](docs/adr/0033-an-owner-role-and-an-application-role.md)) |
 | Someone changes the audit trail afterwards | Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE`; a keyed hash chain shows what got past them ([ADR 0026](docs/adr/0026-audit-log-fed-by-events.md), [ADR 0027](docs/adr/0027-audit-hash-chain-with-a-key-outside-the-database.md)) |
@@ -85,7 +86,7 @@ src/
     Notifications/                Domain / Application / Infrastructure / Presentation
     Audit/                        Domain / Infrastructure
 tools/
-  Banking.Ops/                    operator command line: send dead letters back, release refused outbox messages
+  Banking.Ops/                    operator command line: send dead letters back, release refused outbox messages and unsent notifications
 db/
   init/                           database roles and privileges, run once per server and database
 tests/
@@ -103,9 +104,9 @@ Prerequisites: .NET SDK 10.0.203 or later (any 10.0 feature band, see `global.js
 
 ```bash
 dotnet tool restore                 # dotnet-ef, pinned in .config/dotnet-tools.json
-docker compose up -d                # local PostgreSQL 18 on 5432, RabbitMQ 4 on 5672 (management UI on 15672), Valkey on 6379, Aspire Dashboard on 18888
+docker compose up -d                # local PostgreSQL 18 on 5432, RabbitMQ 4 on 5672 (management UI on 15672), Valkey on 6379, Mailpit on 1025 (inbox on 8025), Aspire Dashboard on 18888
 dotnet build Banking.slnx
-dotnet test --solution Banking.slnx # integration tests start their own PostgreSQL, RabbitMQ and Valkey containers
+dotnet test --solution Banking.slnx # integration tests start their own PostgreSQL, RabbitMQ, Valkey and Mailpit containers
 ```
 
 The database has two roles ([db/init](db/init), [ADR 0033](docs/adr/0033-an-owner-role-and-an-application-role.md)): `banking_owner` owns the schemas and tables and is used only by migrations; `banking_app` is what the API connects as, and may only work with rows (on `audit.records`, only add and read). The API cannot drop, alter or truncate a table, nor switch the audit triggers off, whatever SQL it is made to run. `docker compose up` creates both roles on a **fresh** volume; a volume from before phase 5 needs `docker compose down -v` once (or `db/init/*.sql` run by hand as the superuser).
@@ -150,12 +151,24 @@ Besides what ASP.NET Core, Npgsql and the runtime measure, the bank has metrics 
 | `banking.outbox.oldest_waiting_age` (`banking.module`) | Seconds the oldest unpublished event of a module has waited; grows while the broker is down or a relay is stuck |
 | `banking.outbox.set_aside` (`banking.module`) | Outbox messages the broker refused too often, waiting for a person; anything above 0 is an alarm |
 | `banking.consumer.dead_lettered` (`banking.consumer`, `error.type`) | Messages a consumer set aside in its dead letter queue |
+| `banking.notifications.oldest_waiting_age` | Seconds the oldest unsent notification has waited; grows while the mail server is down, which counts no failure |
+| `banking.notifications.set_aside` | Notifications that failed too often, waiting for a person; anything above 0 is an alarm |
+| `banking.notifications.delivered` | Notifications the mail server took |
+| `banking.notifications.failed` (`error.type`) | Attempts to send one that failed, with the server's code, such as `RecipientNotAccepted 550` |
 | `banking.audit.chain_intact` | 1 if the last verification found the audit chain intact, 0 if not; no value before the first one or after one that failed |
 | `banking.rate_limit.rejected` (`banking.rate_limit.policy`, `error.type`) | Requests refused by a rate limit (429), or refused because Valkey could not count them (503) |
 | `banking.rate_limit.unchecked` (`banking.rate_limit.policy`) | Requests let through unchecked while Valkey was down |
 | `banking.reconciliation.differences` | Differences the latest ledger reconciliation found; anything above 0 is an alarm; no value before the first run |
 
 Tags never carry an account, a user or a message id.
+
+### E-mail
+
+The Notifications consumer only stores a notification, in the same transaction as its inbox row: an e-mail cannot be rolled back, so none is sent before the commit. A job looks every 2 seconds for what waits (`NotificationDelivery` settings), takes one row at a time with `FOR UPDATE SKIP LOCKED`, sends it and marks it, so several instances share the work. If the process dies between sending and marking, that one e-mail goes out again, with the same `Message-ID`.
+
+In development every e-mail ends in Mailpit, which delivers none: read them at `http://localhost:8025`. Elsewhere set `Smtp:Host`, `Smtp:Port`, `Smtp:From` and, if the server asks for them, `Smtp:UserName` and `Smtp:Password`; the API does not start without a host. The connection is encrypted (`Smtp:Security`: `StartTls` by default, or `TlsOnConnect`), and nothing is sent if the server offers no encryption. `None` is for Mailpit, and is refused together with a user name.
+
+**Not finished:** the address is a stand-in made of the user's id, `<id>@customers.banking.invalid`, a domain reserved to never exist. No customer is e-mailed until the address is asked from Identity, the next step of phase 6.
 
 ### Signing keys
 
@@ -194,6 +207,7 @@ Rows that have outlived their use are removed every hour, 1000 at a time, by eac
 
 - **The outbox:** a message the broker refuses (a nack, or returned) counts an attempt and waits before the next one, 5 seconds doubled each time (`OutboxRelay:RetryDelay`), while the messages behind it go on; after 5 attempts (`OutboxRelay:MaxAttempts`, about 75 seconds) it is set aside. A broker that cannot be reached counts nothing. `banking.outbox.set_aside` shows how many wait for a person, and an error is logged.
 - **The recovery job:** each stuck transfer is finished in a transaction of its own; one that fails 5 times (`TransferRecovery:MaxAttempts`) is set aside (`transfers.transfers.recovery_set_aside_at`) and logged as an error.
+- **An e-mail:** one the mail server refuses, or that breaks the connection, waits 1 minute, doubled each time (`NotificationDelivery:RetryDelay`), and is set aside after 5 attempts (`NotificationDelivery:MaxAttempts`, about 15 minutes). A mail server that cannot be reached, or that refuses the bank itself, counts nothing. The row and the log keep the server's code only, never its text, which may repeat the address.
 - **A consumer:** a message it gives up on waits in its dead letter queue (see Retention).
 
 Once the cause is fixed, an operator sends them back with `tools/Banking.Ops`, which reads its settings from the environment under the names the API uses (`ConnectionStrings__RabbitMq`, `RabbitMq__Exchange`, `ConnectionStrings__Banking`):
@@ -202,6 +216,7 @@ Once the cause is fixed, an operator sends them back with `tools/Banking.Ops`, w
 dotnet run --project tools/Banking.Ops -- dead-letters replay notifications                # every dead letter of a consumer
 dotnet run --project tools/Banking.Ops -- dead-letters replay notifications --message <id> # or one
 dotnet run --project tools/Banking.Ops -- outbox release ledger [--message <id>]          # refused outbox messages, set aside or waiting
+dotnet run --project tools/Banking.Ops -- notifications release [--notification <id>]     # unsent notifications, set aside or waiting
 ```
 
 A dead letter goes back to its own consumer's queue only, not to every consumer of the event ([ADR 0035](docs/adr/0035-set-aside-what-keeps-failing.md)). A transfer set aside by the recovery job is given back with SQL for now: `UPDATE transfers.transfers SET recovery_attempts = 0, recovery_error = NULL, recovery_set_aside_at = NULL WHERE id = '...'`.
