@@ -25,5 +25,6 @@
     <ProjectReference Include="..\..\src\Modules\Transfers\Banking.Modules.Transfers.Domain\Banking.Modules.Transfers.Domain.csproj" />
     <ProjectReference Include="..\..\src\Modules\Transfers\Banking.Modules.Transfers.Infrastructure\Banking.Modules.Transfers.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Modules\Transfers\Banking.Modules.Transfers.Presentation\Banking.Modules.Transfers.Presentation.csproj" />
+    <ProjectReference Include="..\..\src\Services\Notifications\Banking.Notifications.Service\Banking.Notifications.Service.csproj" />
   </ItemGroup>
 </Project>

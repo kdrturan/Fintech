@@ -33,13 +33,15 @@ public static class BankingTelemetry
     /// </summary>
     public const string OwnSources = "Banking.*";
 
-    public static IHostApplicationBuilder AddBankingTelemetry(this IHostApplicationBuilder builder)
+    /// <param name="builder">The application's builder.</param>
+    /// <param name="serviceName">What this process is called wherever its telemetry arrives; the same as in <c>AddBankingLogging</c>.</param>
+    public static IHostApplicationBuilder AddBankingTelemetry(this IHostApplicationBuilder builder, string serviceName)
     {
         ArgumentNullException.ThrowIfNull(builder);
 
         var telemetry = builder.Services.AddOpenTelemetry()
             .ConfigureResource(resource => resource
-                .AddService(BankingLogging.ServiceName, serviceInstanceId: BankingLogging.ServiceInstanceId)
+                .AddService(serviceName, serviceInstanceId: BankingLogging.ServiceInstanceId)
                 .AddAttributes([new("deployment.environment.name", builder.Environment.EnvironmentName)]))
             .WithTracing(tracing => tracing
                 .SetSampler(new ParentBasedSampler(new KeepWorkNotLoneCommands()))

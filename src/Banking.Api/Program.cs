@@ -4,8 +4,6 @@ using Banking.Modules.Identity.Infrastructure;
 using Banking.Modules.Identity.Presentation;
 using Banking.Modules.Ledger.Infrastructure;
 using Banking.Modules.Ledger.Presentation;
-using Banking.Modules.Notifications.Infrastructure;
-using Banking.Modules.Notifications.Presentation;
 using Banking.Modules.Transfers.Infrastructure;
 using Banking.Modules.Transfers.Presentation;
 using Banking.Web.Authentication;
@@ -21,11 +19,14 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 
+// What this process is called in the logs, traces and metrics it sends.
+const string ServiceName = "banking-api";
+
 // Serilog under ILogger: personal data masked, JSON or readable console, OTLP when an endpoint is configured.
-builder.Services.AddBankingLogging();
+builder.Services.AddBankingLogging(ServiceName);
 
 // Traces and metrics, OTLP to the same place. The messaging's spans carry a trace across the outbox and the broker.
-builder.AddBankingTelemetry();
+builder.AddBankingTelemetry(ServiceName);
 
 // One clock for the whole application; tests can replace it.
 builder.Services.AddSingleton(TimeProvider.System);
@@ -43,7 +44,6 @@ builder.Services.AddJwtAuthentication(builder.Configuration);
 builder.Services.AddControllers()
     .AddApplicationPart(typeof(AuthController).Assembly)
     .AddApplicationPart(typeof(AccountsController).Assembly)
-    .AddApplicationPart(typeof(NotificationsController).Assembly)
     .AddApplicationPart(typeof(TransfersController).Assembly);
 
 builder.Services.AddMediatR(options =>
@@ -53,7 +53,6 @@ builder.Services.AddMediatR(options =>
     options.RegisterServicesFromAssemblies(
         IdentityModule.ApplicationAssembly,
         LedgerModule.ApplicationAssembly,
-        NotificationsModule.ApplicationAssembly,
         TransfersModule.ApplicationAssembly);
 });
 
@@ -74,7 +73,6 @@ builder.Services.AddIdempotency(connectionString);
 builder.Services.AddIdentityModule(connectionString, builder.Configuration);
 builder.Services.AddLedgerModule(connectionString, builder.Configuration);
 builder.Services.AddTransfersModule(connectionString, builder.Configuration);
-builder.Services.AddNotificationsModule(connectionString, builder.Configuration);
 builder.Services.AddAuditModule(connectionString, builder.Configuration);
 
 // Rows past their retention, removed in batches by each module's own jobs (faz-5-kararlar §8).

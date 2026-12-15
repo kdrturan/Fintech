@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- Hosts the Notifications module in a process of its own (6.4). The module's projects stay under src/Modules: only the
+       host changed. Of the other modules it knows the Contracts, through the module itself. -->
+  <PropertyGroup>
+    <UserSecretsId>17c92bba-2ce2-4f3c-8567-8c6304279681</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="MediatR" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\BuildingBlocks\Banking.Messaging\Banking.Messaging.csproj" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\Banking.Web\Banking.Web.csproj" />
+    <ProjectReference Include="..\..\..\Modules\Notifications\Banking.Modules.Notifications.Infrastructure\Banking.Modules.Notifications.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\..\Modules\Notifications\Banking.Modules.Notifications.Presentation\Banking.Modules.Notifications.Presentation.csproj" />
+  </ItemGroup>
+
+</Project>

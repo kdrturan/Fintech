@@ -15,10 +15,12 @@ public static class OpsCommands
           dotnet run --project tools/Banking.Ops -- notifications release [--notification <id>]
               Gives notifications that could not be sent back to the delivery, all of them or one.
 
-        Settings come from the environment, under the names the API reads:
+        Settings come from the environment, under the names the applications read:
           ConnectionStrings__RabbitMq   for dead-letters, such as amqp://user:password@localhost:5672/
           RabbitMq__Exchange            for dead-letters, such as banking.events
-          ConnectionStrings__Banking    for outbox and notifications
+          ConnectionStrings__Banking    for outbox, the bank's database
+          ConnectionStrings__Notifications
+                                        for notifications, the Notifications service's database
         """;
 
     /// <param name="args">The command line.</param>
@@ -60,7 +62,7 @@ public static class OpsCommands
 
             case ["notifications", "release", .. var rest] when TryId(rest, "--notification", out var notificationId):
                 {
-                    if (Missing(setting, output, "ConnectionStrings__Banking", out var database))
+                    if (Missing(setting, output, "ConnectionStrings__Notifications", out var database))
                     {
                         return 2;
                     }

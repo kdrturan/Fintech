@@ -22,7 +22,7 @@ public sealed class DatabaseRoleTests(BankingApiFactory api) : IClassFixture<Ban
 
     [Theory]
     [InlineData("ALTER TABLE ledger.accounts ADD COLUMN note text")]
-    [InlineData("DROP TABLE notifications.notifications")]
+    [InlineData("DROP TABLE identity.users")]
     [InlineData("CREATE TABLE ledger.anything (id int)")]
     [InlineData("CREATE SCHEMA anything")]
     [InlineData("TRUNCATE transfers.transfers")]

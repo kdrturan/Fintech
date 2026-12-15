@@ -1,9 +1,12 @@
--- What the two roles may do in this database. Run as a superuser in each database the bank uses, before its first
+-- What the bank's two roles may do in its database. Run as a superuser in the bank's database, before its first
 -- migration. Safe to run again.
 
--- The owner creates the module schemas; the application only connects.
+-- The owner creates the module schemas; the application only connects. Nobody else does: the Notifications service has a
+-- database of its own (03-notifications-database.sql).
 DO $$
 BEGIN
+    -- PostgreSQL lets every role connect to every database unless told otherwise.
+    EXECUTE format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', current_database());
     EXECUTE format('GRANT CONNECT, CREATE ON DATABASE %I TO banking_owner', current_database());
     EXECUTE format('GRANT CONNECT ON DATABASE %I TO banking_app', current_database());
 END

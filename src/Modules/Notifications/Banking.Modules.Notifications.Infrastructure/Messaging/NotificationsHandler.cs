@@ -9,8 +9,8 @@ namespace Banking.Modules.Notifications.Infrastructure.Messaging;
 
 /// <summary>
 /// Turns the events this module listens to into notifications. Everything it needs is in the event: the Ledger names
-/// the owner of an account, so nobody is asked. That keeps this module free of calls to the others, ready to become a
-/// service of its own (phase 6). The inbox makes sure each event is handled once.
+/// the owner of an account, so nobody is asked. That kept this module free of calls to the others, which is
+/// why it could become a service of its own (6.4). The inbox makes sure each event is handled once.
 /// It only stores them, in the inbox's transaction: an e-mail cannot be rolled back, so none is sent before the commit.
 /// <see cref="Delivery.NotificationDelivery"/> sends the stored rows.
 /// </summary>

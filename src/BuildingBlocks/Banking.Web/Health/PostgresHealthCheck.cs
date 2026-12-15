@@ -4,8 +4,8 @@ using Npgsql;
 namespace Banking.Web.Health;
 
 /// <summary>
-/// Opens a connection from the pool and asks the database for one row. Every module's schema lives in the same database,
-/// so one check covers them all.
+/// Opens a connection from the pool and asks the database for one row. Every schema a process uses lives in one
+/// database, so one check covers them all.
 /// </summary>
 internal sealed class PostgresHealthCheck(string connectionString) : IHealthCheck
 {

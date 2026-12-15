@@ -1,28 +1,23 @@
-using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
-using Banking.Modules.Notifications.Infrastructure.Recipients;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace Banking.IntegrationTests;
 
 /// <summary>
 /// The real API, in memory, on a database of its own. Used as a class fixture: one per test class.
-/// The background loops (recovery job, outbox relay, consumer subscriptions, notification delivery, audit verification, cleanup) are off; tests run a round themselves when they need one.
+/// The background loops (recovery job, outbox relay, consumer subscriptions, audit verification, cleanup) are off; tests run a round themselves when they need one.
 /// It publishes to a RabbitMQ exchange of its own, so classes do not see each other's messages, and keeps its rate limit
 /// counters under a Valkey key prefix of its own. Rate limits are off: tests send more requests in a second than a
 /// customer would; <see cref="RateLimitingTests"/> turns them on.
 /// Every client it creates is signed in as the class's own customer, unless it asks to be anonymous.
-/// Notifications reaches Identity through the in-memory server, with a client secret of its own.
+/// The Notifications service is a host of its own: <see cref="NotificationsServiceFactory"/>, which brings one of these.
 /// </summary>
-public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture rabbitMq, ValkeyFixture valkey, MailpitFixture mailpit) : WebApplicationFactory<Program>, IAsyncLifetime
+public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture rabbitMq, ValkeyFixture valkey) : WebApplicationFactory<Program>, IAsyncLifetime
 {
     public const string Password = "Correct-Horse-9";
 
@@ -146,15 +141,11 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
         builder.UseSetting("AuditVerification:Enabled", "false");
         builder.UseSetting("OutboxRelay:Enabled", "false");
         builder.UseSetting("MessageConsumers:Enabled", "false");
-        builder.UseSetting("NotificationDelivery:Enabled", "false");
         builder.UseSetting("Cleanup:Enabled", "false");
         builder.UseSetting("Reconciliation:Enabled", "false");
         builder.UseSetting("ConnectionStrings:RabbitMq", rabbitMq.ConnectionString);
         builder.UseSetting("RabbitMq:Exchange", Exchange);
         builder.UseSetting("ConnectionStrings:Valkey", ValkeyConnectionString);
-        builder.UseSetting("Smtp:Host", mailpit.Host);
-        builder.UseSetting("Smtp:Port", mailpit.SmtpPort.ToString(CultureInfo.InvariantCulture));
-        builder.UseSetting("Smtp:Security", "None");
         builder.UseSetting("RateLimits:Enabled", "false");
         builder.UseSetting("RateLimits:KeyPrefix", Exchange);
         builder.UseSetting("SeedTeller:Email", TellerEmail);
@@ -163,23 +154,9 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
         builder.UseSetting("Jwt:SigningKey", Convert.ToBase64String(rsa.ExportPkcs8PrivateKey()));
         builder.UseSetting("AuditChain:Key", AuditChainKey);
 
-        // Notifications asks the API itself for addresses, over HTTP, as it will once it runs apart (6.3, 6.4).
+        // Identity knows the Notifications service by the hash of its secret; only the service has the secret itself.
         builder.UseSetting("ServiceClients:notifications:SecretHashes:0", HashOf(ServiceSecret));
-        builder.UseSetting("IdentityClient:BaseUrl", "http://localhost/");
-        builder.UseSetting("IdentityClient:AllowHttp", "true");
-        builder.UseSetting("IdentityClient:ClientSecret", ServiceSecret);
-        builder.ConfigureTestServices(services =>
-        {
-            foreach (var name in new[] { IdentityClientOptions.TokenClientName, IdentityClientOptions.DirectoryClientName })
-            {
-                services.AddHttpClient(name).ConfigurePrimaryHttpMessageHandler(InMemoryServer);
-            }
-        });
     }
-
-    /// <summary>A handler that sends to the in-memory server of whichever host asks: a derived host reaches itself, not this one.</summary>
-    public static HttpMessageHandler InMemoryServer(IServiceProvider services) =>
-        ((TestServer)services.GetRequiredService<IServer>()).CreateHandler();
 
     /// <summary>What Identity is configured with in place of a client's secret.</summary>
     public static string HashOf(string secret) => Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(secret)));

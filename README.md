@@ -4,11 +4,11 @@
 
 A digital banking and wallet backend built with .NET 10, PostgreSQL and RabbitMQ, focused on the problems that make financial systems hard: **atomic money movement, a double-entry ledger, concurrency, idempotency, and reliable messaging.**
 
-> Status: phase 5 of the [roadmap](docs/roadmap.md) is done: the bank can be run. It reports its health, logs, traces and metrics over OTLP, with personal data masked; it limits callers, connects to its database as a role that only works with rows, removes what has outlived its use, sets aside what keeps failing, and reconciles its ledger every night. Every change announces itself through an outbox and RabbitMQ, customers are told about their money, and a hash-chained audit log records who did what (phase 4). Customers reach only what is theirs (phase 3); money moves safely under concurrent requests, retries and crashes (phase 2). Phase 6 (extraction) is next.
+> Status: phase 5 of the [roadmap](docs/roadmap.md) is done: the bank can be run. It reports its health, logs, traces and metrics over OTLP, with personal data masked; it limits callers, connects to its database as a role that only works with rows, removes what has outlived its use, sets aside what keeps failing, and reconciles its ledger every night. Every change announces itself through an outbox and RabbitMQ, customers are told about their money, and a hash-chained audit log records who did what (phase 4). Customers reach only what is theirs (phase 3); money moves safely under concurrent requests, retries and crashes (phase 2). Phase 6 (extraction) is under way: Notifications runs as a service of its own, with its own database.
 
 ## Architecture
 
-A **modular monolith**: one deployable application whose modules are isolated as if they were services. Each module has its own PostgreSQL schema and talks to other modules only through a `Contracts` project.
+A **modular monolith** and one service taken out of it. The monolith is one deployable application whose modules are isolated as if they were services: each has its own PostgreSQL schema and talks to other modules only through a `Contracts` project. That is what let **Notifications** leave in phase 6: it already learned everything from events, so only its host and its database changed.
 
 ```
                   +-------------------+
@@ -35,9 +35,14 @@ After the commit, modules announce what happened (phase 4):
                                        │             │
                     4 event types      ▼             ▼   "#": every event
                      banking.events.notifications   banking.events.audit
-                       inbox ─► notifications       inbox ─► audit.records
-                       (GET /notifications)         (append-only, hash chain)
-                       + .dead                      + .dead
+                       + .dead         │             │  + .dead
+                                       ▼             ▼
+        Banking.Notifications.Service               Audit, in Banking.Api
+          inbox ─► notifications ─► e-mail          inbox ─► audit.records
+          (GET /notifications)                      (append-only, hash chain)
+          database: banking_notifications           database: banking
+                       │
+                       └─ HTTP to Banking.Api: the public keys, its own token, e-mail addresses
 ```
 
 The **Ledger** is the single place where money moves: it applies balanced journal entries atomically and idempotently ([ADR 0009](docs/adr/0009-double-entry-ledger-model.md)). Business modules such as **Transfers** (and later Payments) own workflows and ask the Ledger to post. See [ADR 0003](docs/adr/0003-modular-monolith-with-ledger-as-posting-engine.md) for the reasoning and the alternatives that were rejected.
@@ -74,7 +79,9 @@ Module boundaries are enforced by [architecture tests](tests/Banking.Architectur
 
 ```
 src/
-  Banking.Api/                    host and composition root
+  Banking.Api/                    the monolith: host and composition root of every module but Notifications
+  Services/
+    Notifications/                Banking.Notifications.Service: host of the Notifications module
   BuildingBlocks/
     Banking.SharedKernel/         Money, Currency, Result, Error
     Banking.Web/                  problem details, JWT validation, Idempotency-Key filter and store, health checks, logging, traces and metrics, rate limits
@@ -88,13 +95,15 @@ src/
 tools/
   Banking.Ops/                    operator command line: send dead letters back, release refused outbox messages and unsent notifications
 db/
-  init/                           database roles and privileges, run once per server and database
+  init/                           databases, roles and privileges, run once per server and database
+  move-notifications.sh           copies the notifications schema out of the bank's database, once
 tests/
   Banking.UnitTests/              domain rules, no database
   Banking.ArchitectureTests/      dependency rules between modules and layers
-  Banking.IntegrationTests/       the real API on a real PostgreSQL and RabbitMQ through Testcontainers
+  Banking.IntegrationTests/       the real API and service on a real PostgreSQL and RabbitMQ through Testcontainers
 docs/
   adr/                            architecture decision records
+  move-notifications.md           how a running bank hands Notifications over to the service
   roadmap.md
 ```
 
@@ -109,7 +118,14 @@ dotnet build Banking.slnx
 dotnet test --solution Banking.slnx # integration tests start their own PostgreSQL, RabbitMQ, Valkey and Mailpit containers
 ```
 
-The database has two roles ([db/init](db/init), [ADR 0033](docs/adr/0033-an-owner-role-and-an-application-role.md)): `banking_owner` owns the schemas and tables and is used only by migrations; `banking_app` is what the API connects as, and may only work with rows (on `audit.records`, only add and read). The API cannot drop, alter or truncate a table, nor switch the audit triggers off, whatever SQL it is made to run. `docker compose up` creates both roles on a **fresh** volume; a volume from before phase 5 needs `docker compose down -v` once (or `db/init/*.sql` run by hand as the superuser).
+The server has two databases, each with two roles ([db/init](db/init), [ADR 0033](docs/adr/0033-an-owner-role-and-an-application-role.md)):
+
+| Database | Used by | Connects as | Migrations run as |
+|---|---|---|---|
+| `banking` | `Banking.Api` | `banking_app` | `banking_owner` |
+| `banking_notifications` | `Banking.Notifications.Service` | `notifications_app` | `notifications_owner` |
+
+An application role may only work with rows (on `audit.records`, only add and read): it cannot drop, alter or truncate a table, nor switch the audit triggers off, whatever SQL it is made to run. Neither service's roles can connect to the other's database. `docker compose up` creates all of this on a **fresh** volume; for an existing one follow [docs/move-notifications.md](docs/move-notifications.md), or start over with `docker compose down -v`.
 
 Migrations are applied as an explicit step, never at startup ([ADR 0010](docs/adr/0010-persistence-with-ef-core.md)), and as the owner. One command per database context:
 
@@ -119,13 +135,15 @@ dotnet ef database update --connection "$OWNER" --project src/BuildingBlocks/Ban
 dotnet ef database update --connection "$OWNER" --project src/Modules/Identity/Banking.Modules.Identity.Infrastructure --startup-project src/Banking.Api --context IdentityModuleDbContext
 dotnet ef database update --connection "$OWNER" --project src/Modules/Ledger/Banking.Modules.Ledger.Infrastructure --startup-project src/Banking.Api --context LedgerDbContext
 dotnet ef database update --connection "$OWNER" --project src/Modules/Transfers/Banking.Modules.Transfers.Infrastructure --startup-project src/Banking.Api --context TransfersDbContext
-dotnet ef database update --connection "$OWNER" --project src/Modules/Notifications/Banking.Modules.Notifications.Infrastructure --startup-project src/Banking.Api --context NotificationsDbContext
 dotnet ef database update --connection "$OWNER" --project src/Modules/Audit/Banking.Modules.Audit.Infrastructure --startup-project src/Banking.Api --context AuditDbContext
+
+NOTIFICATIONS_OWNER="Host=localhost;Port=5432;Database=banking_notifications;Username=notifications_owner;Password=notifications_owner"
+dotnet ef database update --connection "$NOTIFICATIONS_OWNER" --project src/Modules/Notifications/Banking.Modules.Notifications.Infrastructure --startup-project src/Services/Notifications/Banking.Notifications.Service --context NotificationsDbContext
 ```
 
-In PowerShell, set it with `$OWNER = "Host=..."` and pass `--connection $OWNER`.
+In PowerShell, set both with a leading `$` (`$OWNER = "Host=..."`) and pass them as `--connection $OWNER`.
 
-Four secrets never go into the repository: a MediatR license key (free Community license, [ADR 0015](docs/adr/0015-use-mediatr.md)), the RSA key that signs access tokens, the key of the audit hash chain, and the Notifications service's client secret (see [Service identity](#service-identity)). The API refuses to start without the last three. Generate them in PowerShell and store them with user-secrets: Identity gets only the hash of the client secret, Notifications the secret itself. `SeedTeller` is optional: the API creates that teller when it starts, and without one nobody can pay cash in.
+Four secrets never go into the repository: a MediatR license key (free Community license, [ADR 0015](docs/adr/0015-use-mediatr.md)), the RSA key that signs access tokens, the key of the audit hash chain, and the Notifications service's client secret (see [Service identity](#service-identity)). The API refuses to start without the signing key and the audit key, the Notifications service without its client secret. Generate them in PowerShell and store them with user-secrets, each with the process that needs it: the API gets only the hash of the client secret, the service the secret itself, and the signing key never leaves the API. `SeedTeller` is optional: the API creates that teller when it starts, and without one nobody can pay cash in.
 
 ```powershell
 $rsa = [System.Security.Cryptography.RSA]::Create(2048)
@@ -133,18 +151,22 @@ dotnet user-secrets set "Jwt:SigningKey" ([Convert]::ToBase64String($rsa.ExportP
 dotnet user-secrets set "AuditChain:Key" ([Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))) --project src/Banking.Api
 $secret = [System.Security.Cryptography.RandomNumberGenerator]::GetHexString(64, $true)
 dotnet user-secrets set "ServiceClients:notifications:SecretHashes:0" ([Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($secret)))) --project src/Banking.Api
-dotnet user-secrets set "IdentityClient:ClientSecret" $secret --project src/Banking.Api
+dotnet user-secrets set "IdentityClient:ClientSecret" $secret --project src/Services/Notifications/Banking.Notifications.Service
 dotnet user-secrets set "MediatR:LicenseKey" "<your key>" --project src/Banking.Api
+dotnet user-secrets set "MediatR:LicenseKey" "<your key>" --project src/Services/Notifications/Banking.Notifications.Service
 dotnet user-secrets set "SeedTeller:Email" "teller@example.com" --project src/Banking.Api
 dotnet user-secrets set "SeedTeller:Password" "<12+ characters: upper, lower, digit and symbol>" --project src/Banking.Api
 dotnet run --project src/Banking.Api
+dotnet run --project src/Services/Notifications/Banking.Notifications.Service   # in a second terminal
 ```
 
-The API listens on `http://localhost:5104`. Liveness: `GET /health` or `/health/live` (no dependencies). Readiness: `GET /health/ready` (503 without PostgreSQL; `Degraded` but still 200 without RabbitMQ or Valkey, since most requests do not need them; [ADR 0028](docs/adr/0028-health-liveness-and-readiness.md)).
+The API listens on `http://localhost:5104`, the Notifications service on `http://localhost:5105`; a gateway in front of both comes next in phase 6. They may start in any order and run without each other, with one exception: the service's queue exists only after its first start, and events published before that are kept in `banking.events.unrouted` and told to nobody. So on a new installation start the service once before customers come.
+
+Both answer the same health checks. Liveness: `GET /health` or `/health/live` (no dependencies). Readiness: `GET /health/ready` (503 without PostgreSQL; `Degraded` but still 200 without RabbitMQ or Valkey, since most requests do not need them; [ADR 0028](docs/adr/0028-health-liveness-and-readiness.md)). The Notifications service is also not ready until it has read the API's public keys once: without them it would answer valid tokens with 401. After that it keeps them, and goes on answering while the API is down.
 
 Logs go to the console (readable lines in Development, one JSON object per line elsewhere) and, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, over OTLP as well. `dotnet run` sets it to the Aspire Dashboard of `docker compose` (`launchSettings.json`): open `http://localhost:18888` and look under Structured logs. Each request is one event with its route, status, duration, user id and trace id; e-mail addresses are masked and secrets removed before any log leaves the process. Levels are set under `Serilog:MinimumLevel` in `appsettings.json` ([ADR 0029](docs/adr/0029-logs-through-serilog-masked-and-sent-over-otlp.md)).
 
-Traces and metrics go the same way, with the OpenTelemetry SDK, under the same service: look under Traces and Metrics. A trace follows an event across the outbox and the broker: the outbox row keeps the request's `traceparent`, the relay publishes as its child and puts its own span into the message's headers, and each consumer continues from there, so `POST /accounts`, the publishing a second later and the Audit consumer's work are one trace. Health probes are not traced, nor are database commands made for no request or message (the relays' polling) ([ADR 0030](docs/adr/0030-traces-across-the-outbox-and-the-broker.md)).
+Traces and metrics go the same way, with the OpenTelemetry SDK, under the same service name (`banking-api` or `banking-notifications`): look under Traces and Metrics. A trace follows an event across the outbox and the broker: the outbox row keeps the request's `traceparent`, the relay publishes as its child and puts its own span into the message's headers, and each consumer continues from there, so `POST /accounts`, the publishing a second later and the Audit consumer's work are one trace. Health probes are not traced, nor are database commands made for no request or message (the relays' polling) ([ADR 0030](docs/adr/0030-traces-across-the-outbox-and-the-broker.md)).
 
 Besides what ASP.NET Core, Npgsql and the runtime measure, the bank has metrics of its own, all under `Banking.*` ([ADR 0031](docs/adr/0031-what-the-bank-measures.md)):
 
@@ -169,13 +191,13 @@ Tags never carry an account, a user or a message id.
 
 The Notifications consumer only stores a notification, in the same transaction as its inbox row: an e-mail cannot be rolled back, so none is sent before the commit. A job looks every 2 seconds for what waits (`NotificationDelivery` settings), takes one row at a time with `FOR UPDATE SKIP LOCKED`, sends it and marks it, so several instances share the work. If the process dies between sending and marking, that one e-mail goes out again, with the same `Message-ID`.
 
-In development every e-mail ends in Mailpit, which delivers none: read them at `http://localhost:8025`. Elsewhere set `Smtp:Host`, `Smtp:Port`, `Smtp:From` and, if the server asks for them, `Smtp:UserName` and `Smtp:Password`; the API does not start without a host. The connection is encrypted (`Smtp:Security`: `StartTls` by default, or `TlsOnConnect`), and nothing is sent if the server offers no encryption. `None` is for Mailpit, and is refused together with a user name.
+In development every e-mail ends in Mailpit, which delivers none: read them at `http://localhost:8025`. Elsewhere set `Smtp:Host`, `Smtp:Port`, `Smtp:From` and, if the server asks for them, `Smtp:UserName` and `Smtp:Password`; the Notifications service does not start without a host. The connection is encrypted (`Smtp:Security`: `StartTls` by default, or `TlsOnConnect`), and nothing is sent if the server offers no encryption. `None` is for Mailpit, and is refused together with a user name.
 
 The address is asked from Identity right before each e-mail goes out (`GET /internal/users/{id}/contact`), with the Notifications service's own token, and kept nowhere else: events carry no address, because the audit log keeps every event for good. A changed address is used from the next e-mail on. While Identity cannot be reached, refuses the service or answers with an error, nothing is counted and every e-mail waits, as during a mail server outage; a user Identity does not know (404) counts an attempt and is set aside after the last one.
 
 ### Signing keys
 
-Access tokens are signed with `Jwt:SigningKey`. Each token names its key in the `kid` header: the key's RFC 7638 thumbprint, a hash of its public half, so no id is configured by hand. The public halves are published at `GET /.well-known/jwks.json`, and a service that only checks tokens is given `Jwt:JwksUrl` instead of a key: it can check a token, never make one. Over plain http only with `Jwt:AllowHttpJwks`, between services on a private network.
+Access tokens are signed with `Jwt:SigningKey`. Each token names its key in the `kid` header: the key's RFC 7638 thumbprint, a hash of its public half, so no id is configured by hand. The public halves are published at `GET /.well-known/jwks.json`, and a service that only checks tokens, such as Notifications, is given `Jwt:JwksUrl` instead of a key: it can check a token, never make one. Over plain http only with `Jwt:AllowHttpJwks`, between services on a private network.
 
 A key is replaced in three steps, and nobody is signed out:
 
@@ -223,7 +245,7 @@ Rows that have outlived their use are removed every hour, 1000 at a time, by eac
 - **An e-mail:** one the mail server refuses, or that breaks the connection, waits 1 minute, doubled each time (`NotificationDelivery:RetryDelay`), and is set aside after 5 attempts (`NotificationDelivery:MaxAttempts`, about 15 minutes). A mail server that cannot be reached, or that refuses the bank itself, counts nothing. The row and the log keep the server's code only, never its text, which may repeat the address.
 - **A consumer:** a message it gives up on waits in its dead letter queue (see Retention).
 
-Once the cause is fixed, an operator sends them back with `tools/Banking.Ops`, which reads its settings from the environment under the names the API uses (`ConnectionStrings__RabbitMq`, `RabbitMq__Exchange`, `ConnectionStrings__Banking`):
+Once the cause is fixed, an operator sends them back with `tools/Banking.Ops`, which reads its settings from the environment under the names the applications use (`ConnectionStrings__RabbitMq`, `RabbitMq__Exchange`, `ConnectionStrings__Banking` for the outbox, `ConnectionStrings__Notifications` for notifications):
 
 ```bash
 dotnet run --project tools/Banking.Ops -- dead-letters replay notifications                # every dead letter of a consumer
@@ -246,7 +268,7 @@ It reads one snapshot of the ledger (a `REPEATABLE READ` transaction), accounts 
 
 ### Rate limits
 
-Counted in Valkey (Redis protocol, BSD-licensed server), so every instance of the API counts against the same limit. Each check is one Lua script, run by Valkey as a single step and on Valkey's clock. A refused request gets `429` with `Retry-After` and `errorCode: "rate_limited"` ([ADR 0032](docs/adr/0032-rate-limits-counted-in-valkey.md)).
+Counted in Valkey (Redis protocol, BSD-licensed server), so every instance of the API and of the Notifications service counts against the same limit. Each check is one Lua script, run by Valkey as a single step and on Valkey's clock. A refused request gets `429` with `Retry-After` and `errorCode: "rate_limited"` ([ADR 0032](docs/adr/0032-rate-limits-counted-in-valkey.md)).
 
 | Policy | Where | Limit | Counted per | Algorithm | Without Valkey |
 |---|---|---|---|---|---|
@@ -280,7 +302,7 @@ Every endpoint needs `Authorization: Bearer <access token>` except register, log
 | `POST /accounts/{id}/deposits` | Pays cash in (tellers only) | required |
 | `POST /transfers` | Moves money from the caller's own account; 201 `Completed` or 422 with `transferId` | required |
 | `GET /transfers/{id}` | Returns a transfer's status and failure reason (who requested it) | |
-| `GET /notifications` | The caller's notifications, newest first, in pages: `limit`, `after` | |
+| `GET /notifications` | The caller's notifications, newest first, in pages: `limit`, `after`. On the Notifications service (port 5105) | |
 | `POST /internal/oauth/token` | A service's token, for its client id and secret (client credentials) | |
 | `GET /internal/users/{id}/contact` | A user's e-mail address (services with `identity.contact.read`) | |
 

@@ -6,28 +6,25 @@ using Banking.Modules.Notifications.Application.Abstractions;
 using Banking.Modules.Notifications.Domain;
 using Banking.Modules.Notifications.Infrastructure.Delivery;
 using Banking.Modules.Notifications.Infrastructure.Persistence;
-using Banking.Modules.Notifications.Infrastructure.Recipients;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
-using Npgsql;
 
 namespace Banking.IntegrationTests;
 
 /// <summary>
-/// Notifications asking Identity for addresses (6.3), over HTTP with a token of its own, as it will once it runs apart.
+/// The Notifications service asking Identity, in the bank's process, for addresses (6.3), over HTTP with a token of its own.
 /// <see cref="IdentityCalls"/> watches, and where a test needs it, answers in Identity's place: what a healthy Identity
 /// never does.
 /// </summary>
-public sealed class RecipientDirectoryTests(BankingApiFactory api, MailpitFixture mailpit)
-    : IClassFixture<BankingApiFactory>, IAsyncLifetime
+public sealed class RecipientDirectoryTests(NotificationsServiceFactory service, MailpitFixture mailpit)
+    : IClassFixture<NotificationsServiceFactory>, IAsyncLifetime
 {
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
-    public async ValueTask InitializeAsync() => await SqlAsync("DELETE FROM notifications.notifications");
+    public async ValueTask InitializeAsync() => await service.SqlAsync("DELETE FROM notifications.notifications");
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
@@ -79,7 +76,8 @@ public sealed class RecipientDirectoryTests(BankingApiFactory api, MailpitFixtur
         // Two seconds: renewed halfway, after one.
         var customer = await RegisterAsync();
         var calls = new IdentityCalls();
-        await using var host = Watched(calls, builder => builder.UseSetting("Jwt:ServiceTokenLifetime", "00:00:02"));
+        await using var bank = service.Bank.WithWebHostBuilder(builder => builder.UseSetting("Jwt:ServiceTokenLifetime", "00:00:02"));
+        await using var host = Watched(calls, identity: bank);
 
         await LookUpAsync(host, customer.UserId);
         await LookUpAsync(host, customer.UserId);
@@ -98,7 +96,7 @@ public sealed class RecipientDirectoryTests(BankingApiFactory api, MailpitFixtur
         await StoreAsync(stranger);
         await StoreAsync(behind.UserId);
 
-        (await RunAsync(api)).ShouldBe(2);
+        (await RunAsync(service)).ShouldBe(2);
 
         var refused = await OnlyRowOfAsync(stranger);
         (refused.DeliveryAttempts, refused.DeliveryError, refused.DeliveredAt).ShouldBe((1, "RecipientUnknown 404", null));
@@ -113,16 +111,10 @@ public sealed class RecipientDirectoryTests(BankingApiFactory api, MailpitFixtur
         await StoreAsync(customer.UserId);
 
         // A port nobody listens on, over a real socket.
-        await using (var unreachable = api.WithWebHostBuilder(builder =>
+        await using (var unreachable = service.WithWebHostBuilder(builder =>
         {
             builder.UseSetting("IdentityClient:BaseUrl", "http://127.0.0.1:1/");
-            builder.ConfigureTestServices(services =>
-            {
-                foreach (var name in new[] { IdentityClientOptions.TokenClientName, IdentityClientOptions.DirectoryClientName })
-                {
-                    services.AddHttpClient(name).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler());
-                }
-            });
+            NotificationsServiceFactory.SendToIdentityThrough(builder, () => new SocketsHttpHandler());
         }))
         {
             for (var round = 0; round < 3; round++)
@@ -134,7 +126,7 @@ public sealed class RecipientDirectoryTests(BankingApiFactory api, MailpitFixtur
         var row = await OnlyRowOfAsync(customer.UserId);
         (row.DeliveryAttempts, row.DeliveryError, row.NextDeliveryAt).ShouldBe((0, null, null));
 
-        (await RunAsync(api)).ShouldBe(1);
+        (await RunAsync(service)).ShouldBe(1);
         (await mailpit.SentToAsync(customer.Address)).ShouldHaveSingleItem();
     }
 
@@ -232,13 +224,13 @@ public sealed class RecipientDirectoryTests(BankingApiFactory api, MailpitFixtur
     private async Task<(Guid UserId, string Address)> RegisterAsync()
     {
         var address = $"customer.{Guid.NewGuid():N}@{MailpitFixture.TakenDomain}";
-        var (userId, _) = await api.RegisterAndSignInAsync(address);
+        var (userId, _) = await service.Bank.RegisterAndSignInAsync(address);
         return (userId, address);
     }
 
     private async Task StoreAsync(Guid userId)
     {
-        await using var scope = api.Services.CreateAsyncScope();
+        await using var scope = service.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<NotificationsDbContext>();
         db.Notifications.Add(Notification.MoneyIn(Guid.CreateVersion7(), userId, Guid.CreateVersion7(), 10m, "TRY"));
         await db.SaveChangesAsync(Cancellation);
@@ -246,42 +238,31 @@ public sealed class RecipientDirectoryTests(BankingApiFactory api, MailpitFixtur
 
     private async Task<Notification> OnlyRowOfAsync(Guid userId)
     {
-        await using var scope = api.Services.CreateAsyncScope();
+        await using var scope = service.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<NotificationsDbContext>().Notifications.AsNoTracking()
             .SingleAsync(notification => notification.UserId == userId, Cancellation);
     }
 
-    private static async Task<int> RunAsync(WebApplicationFactory<Program> host)
+    private static async Task<int> RunAsync(WebApplicationFactory<ServiceProgram> host)
     {
         await using var scope = host.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<NotificationDelivery>().RunOnceAsync(Cancellation);
     }
 
-    private static async Task<string> LookUpAsync(WebApplicationFactory<Program> host, Guid userId)
+    private static async Task<string> LookUpAsync(WebApplicationFactory<ServiceProgram> host, Guid userId)
     {
         await using var scope = host.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<IRecipientDirectory>().EmailOfAsync(userId, Cancellation);
     }
 
-    private async Task SqlAsync(string sql)
-    {
-        await using var connection = new NpgsqlConnection(api.ConnectionString);
-        await connection.OpenAsync(Cancellation);
-        await using var command = new NpgsqlCommand(sql, connection);
-        await command.ExecuteNonQueryAsync(Cancellation);
-    }
-
-    /// <summary>The class's API, with every request Notifications sends to Identity going through <paramref name="calls"/>.</summary>
-    private WebApplicationFactory<Program> Watched(IdentityCalls calls, Action<IWebHostBuilder>? more = null) =>
-        api.WithWebHostBuilder(builder =>
+    /// <summary>The class's service, with every request it sends to Identity going through <paramref name="calls"/>.</summary>
+    private WebApplicationFactory<ServiceProgram> Watched(
+        IdentityCalls calls,
+        Action<IWebHostBuilder>? more = null,
+        WebApplicationFactory<Program>? identity = null) =>
+        service.WithWebHostBuilder(builder =>
         {
-            builder.ConfigureTestServices(services =>
-            {
-                foreach (var name in new[] { IdentityClientOptions.TokenClientName, IdentityClientOptions.DirectoryClientName })
-                {
-                    services.AddHttpClient(name).ConfigurePrimaryHttpMessageHandler(provider => new Watching(BankingApiFactory.InMemoryServer(provider), calls));
-                }
-            });
+            NotificationsServiceFactory.SendToIdentityThrough(builder, () => new Watching((identity ?? service.Bank).Server.CreateHandler(), calls));
             more?.Invoke(builder);
         });
 

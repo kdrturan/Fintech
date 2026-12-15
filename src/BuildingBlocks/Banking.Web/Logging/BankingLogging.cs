@@ -27,8 +27,6 @@ namespace Banking.Web.Logging;
 /// </summary>
 public static class BankingLogging
 {
-    public const string ServiceName = "banking-api";
-
     /// <summary>
     /// This process, among the instances of the service. The logs (Serilog's sink) and the traces and metrics (the
     /// OpenTelemetry SDK) must say the same, or a receiver shows them as two instances: the SDK makes one up by itself.
@@ -42,7 +40,9 @@ public static class BankingLogging
 
     public const string RouteProperty = "Route";
 
-    public static IServiceCollection AddBankingLogging(this IServiceCollection services)
+    /// <param name="services">The application's services.</param>
+    /// <param name="serviceName">What this process is called wherever its telemetry arrives; the same as in <c>AddBankingTelemetry</c>.</param>
+    public static IServiceCollection AddBankingLogging(this IServiceCollection services, string serviceName)
     {
         // The static Log.Logger is left alone: in tests several hosts run side by side, each with a logger of its own.
         services.AddSerilog(
@@ -74,7 +74,7 @@ public static class BankingLogging
                     logger.WriteTo.OpenTelemetry(
                         options =>
                         {
-                            options.ResourceAttributes["service.name"] = ServiceName;
+                            options.ResourceAttributes["service.name"] = serviceName;
                             options.ResourceAttributes["service.instance.id"] = ServiceInstanceId;
                             options.ResourceAttributes["deployment.environment.name"] = environment.EnvironmentName;
                         },

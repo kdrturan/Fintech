@@ -59,13 +59,11 @@ public sealed class CleanupTests(BankingApiFactory api) : IClassFixture<BankingA
     {
         var old = await InboxRowAsync("audit", handledAt: Ago(TimeSpan.FromDays(31)));
         var recent = await InboxRowAsync("audit", handledAt: Ago(TimeSpan.FromDays(29)));
-        var otherModule = await InboxRowAsync("notifications", handledAt: Ago(TimeSpan.FromDays(31)));
 
         await RunAsync(api);
 
         (await ExistsAsync("audit.inbox", "message_id", old)).ShouldBeFalse();
         (await ExistsAsync("audit.inbox", "message_id", recent)).ShouldBeTrue();
-        (await ExistsAsync("notifications.inbox", "message_id", otherModule)).ShouldBeFalse();
     }
 
     [Fact]
@@ -148,7 +146,7 @@ public sealed class CleanupTests(BankingApiFactory api) : IClassFixture<BankingA
     {
         var old = await OutboxRowAsync("identity", publishedAt: Ago(TimeSpan.FromDays(8)));
 
-        await api.AsOwnerAsync("ALTER TABLE notifications.inbox RENAME TO inbox_gone");
+        await api.AsOwnerAsync("ALTER TABLE audit.inbox RENAME TO inbox_gone");
         IReadOnlyDictionary<string, int> removed;
         try
         {
@@ -156,10 +154,10 @@ public sealed class CleanupTests(BankingApiFactory api) : IClassFixture<BankingA
         }
         finally
         {
-            await api.AsOwnerAsync("ALTER TABLE notifications.inbox_gone RENAME TO inbox");
+            await api.AsOwnerAsync("ALTER TABLE audit.inbox_gone RENAME TO inbox");
         }
 
-        removed.ShouldNotContainKey("notifications.inbox");
+        removed.ShouldNotContainKey("audit.inbox");
         (await ExistsAsync("identity.outbox", "id", old)).ShouldBeFalse();
     }
 

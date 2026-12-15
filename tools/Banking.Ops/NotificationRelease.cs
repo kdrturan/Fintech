@@ -8,7 +8,7 @@ namespace Banking.Ops;
 /// </summary>
 public static class NotificationRelease
 {
-    /// <param name="connectionString">The database the notifications are in; the application role may do this.</param>
+    /// <param name="connectionString">The Notifications service's database; its application role may do this.</param>
     /// <param name="notificationId">Only this one; every notification that failed when null.</param>
     /// <param name="cancellationToken">Cancels the release.</param>
     /// <returns>How many notifications went back to the delivery.</returns>

@@ -15,21 +15,23 @@ namespace Banking.IntegrationTests;
 /// Sending dead letters back (5.8): to the consumer whose dead letters they are and to no other, all of them or one,
 /// without the broker's record of their earlier deliveries.
 /// </summary>
-public sealed class DeadLetterReplayTests(BankingApiFactory api) : IClassFixture<BankingApiFactory>, IAsyncLifetime
+public sealed class DeadLetterReplayTests(NotificationsServiceFactory service) : IClassFixture<NotificationsServiceFactory>, IAsyncLifetime
 {
+    private readonly BankingApiFactory _bank = service.Bank;
+
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
-    private string NotificationsQueue => RabbitMqTopology.QueueName(api.Exchange, NotificationsModule.ConsumerName);
+    private string NotificationsQueue => RabbitMqTopology.QueueName(_bank.Exchange, NotificationsModule.ConsumerName);
 
-    private string AuditQueue => RabbitMqTopology.QueueName(api.Exchange, AuditModule.ConsumerName);
+    private string AuditQueue => RabbitMqTopology.QueueName(_bank.Exchange, AuditModule.ConsumerName);
 
     public async ValueTask InitializeAsync()
     {
-        await api.Services.GetRequiredService<RabbitMqConsumer<NotificationsDbContext>>().DeclareAsync(Cancellation);
-        await api.Services.GetRequiredService<RabbitMqConsumer<AuditDbContext>>().DeclareAsync(Cancellation);
+        await service.Services.GetRequiredService<RabbitMqConsumer<NotificationsDbContext>>().DeclareAsync(Cancellation);
+        await _bank.Services.GetRequiredService<RabbitMqConsumer<AuditDbContext>>().DeclareAsync(Cancellation);
         await BrokerProbe.PurgeAsync(
-            api.RabbitMqConnectionString,
-            api.Exchange,
+            _bank.RabbitMqConnectionString,
+            _bank.Exchange,
             NotificationsQueue,
             RabbitMqTopology.DeadLetterQueueName(NotificationsQueue),
             AuditQueue,
@@ -44,15 +46,15 @@ public sealed class DeadLetterReplayTests(BankingApiFactory api) : IClassFixture
         // Two messages Notifications cannot read: straight into its dead letter queue. Audit takes its own copies.
         var first = Guid.CreateVersion7();
         var second = Guid.CreateVersion7();
-        await BrokerProbe.PublishAsync(api.RabbitMqConnectionString, api.Exchange, "ledger.account_credited.v1", "{not json", first.ToString());
-        await BrokerProbe.PublishAsync(api.RabbitMqConnectionString, api.Exchange, "ledger.account_credited.v1", "{not json", second.ToString());
-        await ConsumeAllAsync<NotificationsDbContext>();
-        await BrokerProbe.PurgeAsync(api.RabbitMqConnectionString, api.Exchange, AuditQueue);
+        await BrokerProbe.PublishAsync(_bank.RabbitMqConnectionString, _bank.Exchange, "ledger.account_credited.v1", "{not json", first.ToString());
+        await BrokerProbe.PublishAsync(_bank.RabbitMqConnectionString, _bank.Exchange, "ledger.account_credited.v1", "{not json", second.ToString());
+        await ConsumeAllAsync();
+        await BrokerProbe.PurgeAsync(_bank.RabbitMqConnectionString, _bank.Exchange, AuditQueue);
         await using var connection = await ConnectAsync();
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Cancellation);
         await WaitForAsync(async () => await channel.MessageCountAsync(RabbitMqTopology.DeadLetterQueueName(NotificationsQueue), Cancellation) == 2);
 
-        (await DeadLetterReplay.ReplayAsync(connection, api.Exchange, NotificationsModule.ConsumerName, second, Cancellation)).ShouldBe(1);
+        (await DeadLetterReplay.ReplayAsync(connection, _bank.Exchange, NotificationsModule.ConsumerName, second, Cancellation)).ShouldBe(1);
 
         // A quorum queue takes a message handed back a moment later; the counts are waited for, not read once.
         await WaitForAsync(async () => await channel.MessageCountAsync(NotificationsQueue, Cancellation) == 1);
@@ -73,9 +75,9 @@ public sealed class DeadLetterReplayTests(BankingApiFactory api) : IClassFixture
     [Fact]
     public async Task Every_dead_letter_of_a_consumer_goes_back_through_the_command_line()
     {
-        await BrokerProbe.PublishAsync(api.RabbitMqConnectionString, api.Exchange, "ledger.account_credited.v1", "{not json", Guid.CreateVersion7().ToString());
-        await BrokerProbe.PublishAsync(api.RabbitMqConnectionString, api.Exchange, "ledger.account_credited.v1", "{not json", Guid.CreateVersion7().ToString());
-        await ConsumeAllAsync<NotificationsDbContext>();
+        await BrokerProbe.PublishAsync(_bank.RabbitMqConnectionString, _bank.Exchange, "ledger.account_credited.v1", "{not json", Guid.CreateVersion7().ToString());
+        await BrokerProbe.PublishAsync(_bank.RabbitMqConnectionString, _bank.Exchange, "ledger.account_credited.v1", "{not json", Guid.CreateVersion7().ToString());
+        await ConsumeAllAsync();
         await using var connection = await ConnectAsync();
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Cancellation);
         await WaitForAsync(async () => await channel.MessageCountAsync(RabbitMqTopology.DeadLetterQueueName(NotificationsQueue), Cancellation) == 2);
@@ -85,8 +87,8 @@ public sealed class DeadLetterReplayTests(BankingApiFactory api) : IClassFixture
             ["dead-letters", "replay", NotificationsModule.ConsumerName],
             name => name switch
             {
-                "ConnectionStrings__RabbitMq" => api.RabbitMqConnectionString,
-                "RabbitMq__Exchange" => api.Exchange,
+                "ConnectionStrings__RabbitMq" => _bank.RabbitMqConnectionString,
+                "RabbitMq__Exchange" => _bank.Exchange,
                 _ => null,
             },
             output,
@@ -96,7 +98,7 @@ public sealed class DeadLetterReplayTests(BankingApiFactory api) : IClassFixture
         output.ToString().ShouldContain("2 dead letter(s) of notifications sent back to its queue.");
         await WaitForAsync(async () => await channel.MessageCountAsync(NotificationsQueue, Cancellation) == 2);
         (await channel.MessageCountAsync(RabbitMqTopology.DeadLetterQueueName(NotificationsQueue), Cancellation)).ShouldBe(0u);
-        await BrokerProbe.PurgeAsync(api.RabbitMqConnectionString, api.Exchange, NotificationsQueue);
+        await BrokerProbe.PurgeAsync(_bank.RabbitMqConnectionString, _bank.Exchange, NotificationsQueue);
     }
 
     [Fact]
@@ -105,20 +107,19 @@ public sealed class DeadLetterReplayTests(BankingApiFactory api) : IClassFixture
         await using var connection = await ConnectAsync();
 
         await Should.ThrowAsync<OperationInterruptedException>(() =>
-            DeadLetterReplay.ReplayAsync(connection, api.Exchange, "notifications_typo", null, Cancellation));
+            DeadLetterReplay.ReplayAsync(connection, _bank.Exchange, "notifications_typo", null, Cancellation));
     }
 
-    private async Task ConsumeAllAsync<TContext>()
-        where TContext : Microsoft.EntityFrameworkCore.DbContext
+    private async Task ConsumeAllAsync()
     {
-        var consumer = api.Services.GetRequiredService<RabbitMqConsumer<TContext>>();
+        var consumer = service.Services.GetRequiredService<RabbitMqConsumer<NotificationsDbContext>>();
         while (await consumer.ConsumeOnceAsync(Cancellation))
         {
         }
     }
 
     private Task<IConnection> ConnectAsync() =>
-        new ConnectionFactory { Uri = new Uri(api.RabbitMqConnectionString) }.CreateConnectionAsync(Cancellation);
+        new ConnectionFactory { Uri = new Uri(_bank.RabbitMqConnectionString) }.CreateConnectionAsync(Cancellation);
 
     private static async Task WaitForAsync(Func<Task<bool>> condition)
     {

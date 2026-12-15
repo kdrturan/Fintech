@@ -9,6 +9,21 @@ public sealed class DependencyRulesTests
     {
         Solution.Components.Select(component => component.Name).ShouldContain("Banking.Modules.Ledger.Domain");
         Solution.Components.Select(component => component.Name).ShouldContain("Banking.Api");
+        Solution.Components.Select(component => component.Name).ShouldContain("Banking.Notifications.Service");
+    }
+
+    [Fact]
+    public void A_module_is_hosted_by_one_process_only()
+    {
+        var api = Solution.Find("Banking.Api");
+        var service = Solution.Find("Banking.Notifications.Service");
+        var ledger = Solution.Find("Banking.Modules.Ledger.Infrastructure");
+        var notifications = Solution.Find("Banking.Modules.Notifications.Infrastructure");
+
+        DependencyRules.IsAllowed(api, ledger).ShouldBeTrue();
+        DependencyRules.IsAllowed(service, notifications).ShouldBeTrue();
+        DependencyRules.IsAllowed(api, notifications).ShouldBeFalse();
+        DependencyRules.IsAllowed(service, ledger).ShouldBeFalse();
     }
 
     [Theory]

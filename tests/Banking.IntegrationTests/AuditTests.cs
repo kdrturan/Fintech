@@ -10,8 +10,6 @@ using Banking.Modules.Identity.Contracts;
 using Banking.Modules.Identity.Infrastructure.Persistence;
 using Banking.Modules.Ledger.Contracts;
 using Banking.Modules.Ledger.Infrastructure.Persistence;
-using Banking.Modules.Notifications.Domain;
-using Banking.Modules.Notifications.Infrastructure.Persistence;
 using Banking.Modules.Transfers.Contracts;
 using Banking.Modules.Transfers.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -34,12 +32,9 @@ public sealed class AuditTests(BankingApiFactory api) : IClassFixture<BankingApi
     private string DeadLetterQueue =>
         RabbitMqTopology.DeadLetterQueueName(RabbitMqTopology.QueueName(api.Exchange, AuditModule.ConsumerName));
 
-    public async ValueTask InitializeAsync()
-    {
-        // From here on the broker keeps every event in Audit's queue, and the ones Notifications wants in its own.
+    public async ValueTask InitializeAsync() =>
+        // From here on the broker keeps every event in Audit's queue.
         await api.Services.GetRequiredService<RabbitMqConsumer<AuditDbContext>>().DeclareAsync(Cancellation);
-        await api.Services.GetRequiredService<RabbitMqConsumer<NotificationsDbContext>>().DeclareAsync(Cancellation);
-    }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
@@ -234,28 +229,6 @@ public sealed class AuditTests(BankingApiFactory api) : IClassFixture<BankingApi
         stopped.MessageText.ShouldContain("append-only");
 
         (await RecordsAsync(_ => true)).Count.ShouldBe(before);
-    }
-
-    [Fact]
-    public async Task Notifications_and_Audit_each_get_their_own_copy_of_an_event()
-    {
-        var account = await _ahmet.OpenAccountWithAsync(40m);
-        await DeliverAsync();
-
-        // One publish, two queues: neither consumer takes the message away from the other.
-        var notifications = api.Services.GetRequiredService<RabbitMqConsumer<NotificationsDbContext>>();
-        while (await notifications.ConsumeOnceAsync(Cancellation))
-        {
-        }
-
-        await using var scope = api.Services.CreateAsyncScope();
-        var texts = await scope.ServiceProvider.GetRequiredService<NotificationsDbContext>().Notifications
-            .Where(notification => notification.UserId == api.CustomerId)
-            .Select(notification => notification.Text)
-            .ToListAsync(Cancellation);
-        texts.ShouldContain($"{Notification.Mask(account.Id)} ile biten hesabınıza 40,00 TRY geldi.");
-        (await RecordsAsync(record => record.Subject == AuditSubject.Account(account.Id) && record.EventType == AccountCredited.EventType))
-            .ShouldHaveSingleItem();
     }
 
     [Theory]

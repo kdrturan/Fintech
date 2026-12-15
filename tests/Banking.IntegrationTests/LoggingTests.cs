@@ -207,7 +207,7 @@ public sealed partial class LoggingTests(BankingApiFactory api) : IClassFixture<
         }
 
         everything.ShouldContain("Sign-in attempt");
-        everything.ShouldContain(BankingLogging.ServiceName);
+        everything.ShouldContain("banking-api");
         everything.ShouldContain(BankingLogging.ServiceInstanceId);
         everything.ShouldContain(string.Concat(email.AsSpan(0, 1), "***@example.com"));
         everything.ShouldNotContain(email);

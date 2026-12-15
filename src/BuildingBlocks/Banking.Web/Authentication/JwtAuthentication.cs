@@ -1,12 +1,12 @@
 using Banking.Web.Errors;
+using Banking.Web.Health;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
-using Microsoft.IdentityModel.Protocols;
-using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 
 namespace Banking.Web.Authentication;
@@ -48,6 +48,13 @@ public static class JwtAuthentication
             .AddJwtBearer()
             .AddJwtBearer(ServiceAuthentication.Scheme);
         services.TryAddSingleton<SigningKeySource>();
+
+        // Only where the keys come from elsewhere: until they have been read once, every token would be answered with
+        // 401, and a client told that signs its user out.
+        if (!string.IsNullOrWhiteSpace(configuration[$"{JwtSettings.SectionName}:{nameof(JwtSettings.JwksUrl)}"]))
+        {
+            services.AddHealthChecks().AddCheck<SigningKeysHealthCheck>("signing-keys", HealthStatus.Unhealthy, [HealthEndpoints.Ready], TimeSpan.FromSeconds(3));
+        }
 
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
             .Configure<IOptions<JwtSettings>, SigningKeySource>((options, jwt, keys) =>
@@ -107,22 +114,5 @@ public static class JwtAuthentication
                 return Task.CompletedTask;
             },
         };
-    }
-
-    /// <summary>
-    /// The published keys, for a service that reads <see cref="JwtSettings.JwksUrl"/>; null where tokens are issued.
-    /// One for both schemes, so the key set is fetched and cached once.
-    /// </summary>
-    private sealed class SigningKeySource(IOptions<JwtSettings> jwt, IHttpClientFactory httpClients)
-    {
-        public ConfigurationManager<OpenIdConnectConfiguration>? Jwks { get; } = jwt.Value.JwksUrl is { } url
-            ? new ConfigurationManager<OpenIdConnectConfiguration>(
-                url.AbsoluteUri,
-                new JwksRetriever(jwt.Value.Issuer),
-                new HttpDocumentRetriever(httpClients.CreateClient(JwksClientName)) { RequireHttps = !jwt.Value.AllowHttpJwks })
-            {
-                AutomaticRefreshInterval = JwksRefreshInterval,
-            }
-            : null;
     }
 }

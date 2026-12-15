@@ -31,36 +31,45 @@ namespace Banking.IntegrationTests;
 /// through the outbox, the relay and the broker to both consumers, and checks that every party hears of it exactly once,
 /// that nothing is lost, and that one broken part does not stop the others.
 /// </summary>
-public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<BankingApiFactory>, IAsyncLifetime
+public sealed class FailureScenarioTests(NotificationsServiceFactory service) : IClassFixture<NotificationsServiceFactory>, IAsyncLifetime
 {
-    private readonly BankingClient _ahmet = api.CreateBankingClient();
+    private readonly BankingApiFactory _bank = service.Bank;
 
-    // The same API, database and exchange, with consumers that retry after a millisecond instead of a second: a message
-    // that always fails is dead-lettered within the test, not 15 seconds later.
-    private WebApplicationFactory<Program> _consumers = null!;
+    private readonly BankingClient _ahmet = service.Bank.CreateBankingClient();
+
+    // The same bank and service, databases and exchange, with consumers that retry after a millisecond instead of a
+    // second: a message that always fails is dead-lettered within the test, not 15 seconds later.
+    private WebApplicationFactory<Program> _auditConsumer = null!;
+
+    private WebApplicationFactory<ServiceProgram> _notificationsConsumer = null!;
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     public async ValueTask InitializeAsync()
     {
-        _consumers = api.WithWebHostBuilder(builder => builder.UseSetting("MessageConsumers:RetryDelay", "00:00:00.001"));
+        _auditConsumer = _bank.WithWebHostBuilder(builder => builder.UseSetting("MessageConsumers:RetryDelay", "00:00:00.001"));
+        _notificationsConsumer = service.WithWebHostBuilder(builder => builder.UseSetting("MessageConsumers:RetryDelay", "00:00:00.001"));
 
         // From here on the broker keeps the events of both consumers in their queues.
-        await _consumers.Services.GetRequiredService<RabbitMqConsumer<NotificationsDbContext>>().DeclareAsync(Cancellation);
-        await _consumers.Services.GetRequiredService<RabbitMqConsumer<AuditDbContext>>().DeclareAsync(Cancellation);
+        await _notificationsConsumer.Services.GetRequiredService<RabbitMqConsumer<NotificationsDbContext>>().DeclareAsync(Cancellation);
+        await _auditConsumer.Services.GetRequiredService<RabbitMqConsumer<AuditDbContext>>().DeclareAsync(Cancellation);
     }
 
-    public async ValueTask DisposeAsync() => await _consumers.DisposeAsync();
+    public async ValueTask DisposeAsync()
+    {
+        await _notificationsConsumer.DisposeAsync();
+        await _auditConsumer.DisposeAsync();
+    }
 
     [Fact]
     public async Task A_transfer_the_recovery_job_finishes_after_a_crash_reaches_everyone_once()
     {
         var source = await _ahmet.OpenAccountWithAsync(100m);
-        var (_, ayse) = await api.CreateOtherCustomerAsync();
+        var (_, ayse) = await _bank.CreateOtherCustomerAsync();
         var destination = await ayse.OpenAccountAsync();
 
         // The Ledger moves the money, then the request dies before the transfer is marked Completed (2.6).
-        await using (var crashing = api.WithWebHostBuilder(builder => builder.ConfigureTestServices(CrashingLedger.Install)))
+        await using (var crashing = _bank.WithWebHostBuilder(builder => builder.ConfigureTestServices(CrashingLedger.Install)))
         {
             var crashingClient = new BankingClient(crashing.CreateClient(), _ahmet.Teller);
             using var crashed = await crashingClient.TransferAsync(source.Id, destination.Id, 30m);
@@ -79,12 +88,12 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
         await DeliverAsync();
 
         (await _ahmet.BalanceAsync(source.Id)).ShouldBe(70m);
-        (await TextsAboutAsync(_ahmet.Http, source.Id)).ShouldBe(
+        (await TextsAboutAsync(_ahmet, source.Id)).ShouldBe(
         [
             $"{Notification.Mask(source.Id)} ile biten hesabınızdan 30,00 TRY çıktı.",
             $"{Notification.Mask(source.Id)} ile biten hesabınıza 100,00 TRY geldi.",
         ]);
-        (await TextsAboutAsync(ayse.Http, destination.Id)).ShouldBe(
+        (await TextsAboutAsync(ayse, destination.Id)).ShouldBe(
         [
             $"{Notification.Mask(destination.Id)} ile biten hesabınıza 30,00 TRY geldi.",
         ]);
@@ -102,12 +111,12 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
     public async Task While_the_broker_is_down_the_bank_keeps_working_and_nothing_is_lost()
     {
         var source = await _ahmet.OpenAccountWithAsync(100m);
-        var (_, ayse) = await api.CreateOtherCustomerAsync();
+        var (_, ayse) = await _bank.CreateOtherCustomerAsync();
         var destination = await ayse.OpenAccountAsync();
         await DeliverAsync();
 
         // Nothing listens on port 1. The request does not need the broker: the money moves, the events wait in the outbox.
-        await using (var offline = api.WithWebHostBuilder(builder =>
+        await using (var offline = _bank.WithWebHostBuilder(builder =>
             builder.UseSetting("ConnectionStrings:RabbitMq", "amqp://banking:banking@127.0.0.1:1/")))
         {
             var offlineClient = new BankingClient(offline.CreateClient(), _ahmet.Teller);
@@ -127,7 +136,7 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
 
         (await WaitingAsync<TransfersDbContext>()).ShouldBe(0);
         (await WaitingAsync<LedgerDbContext>()).ShouldBe(0);
-        (await TextsAboutAsync(ayse.Http, destination.Id)).ShouldBe(
+        (await TextsAboutAsync(ayse, destination.Id)).ShouldBe(
         [
             $"{Notification.Mask(destination.Id)} ile biten hesabınıza 40,00 TRY geldi.",
         ]);
@@ -148,7 +157,7 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
 
         // Something that is not JSON, published under a type both consumers listen to, between two real deposits.
         var poison = Guid.CreateVersion7();
-        await BrokerProbe.PublishAsync(api.RabbitMqConnectionString, api.Exchange, AccountCredited.EventType, "{not json", poison.ToString());
+        await BrokerProbe.PublishAsync(_bank.RabbitMqConnectionString, _bank.Exchange, AccountCredited.EventType, "{not json", poison.ToString());
 
         using (var after = await _ahmet.DepositAsync(account.Id, 20m))
         {
@@ -158,7 +167,7 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
         await DeliverAsync();
 
         // Both deposits reached both consumers; the poison was tried once by each and put aside, not five times.
-        (await TextsAboutAsync(_ahmet.Http, account.Id)).ShouldBe(
+        (await TextsAboutAsync(_ahmet, account.Id)).ShouldBe(
         [
             $"{Notification.Mask(account.Id)} ile biten hesabınıza 20,00 TRY geldi.",
             $"{Notification.Mask(account.Id)} ile biten hesabınıza 10,00 TRY geldi.",
@@ -198,7 +207,7 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
             .ShouldHaveSingleItem();
 
         // Notifications tried five times, then the queue set the message aside. Not told, but not lost: it waits for a person.
-        (await TextsAboutAsync(_ahmet.Http, account.Id)).ShouldBeEmpty();
+        (await TextsAboutAsync(_ahmet, account.Id)).ShouldBeEmpty();
         var credited = await LedgerMessageAsync(AccountCredited.EventType, account.Id);
 
         // Back on its feet, the consumer takes the next event as usual: one broken message did not stop it for good.
@@ -208,18 +217,18 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
         }
 
         await DeliverAsync();
-        (await TextsAboutAsync(_ahmet.Http, account.Id)).ShouldBe([$"{Notification.Mask(account.Id)} ile biten hesabınıza 5,00 TRY geldi."]);
+        (await TextsAboutAsync(_ahmet, account.Id)).ShouldBe([$"{Notification.Mask(account.Id)} ile biten hesabınıza 5,00 TRY geldi."]);
 
         // The person (5.8): the cause is fixed, the dead letter goes back to Notifications alone, and the customer is told
         // about the deposit after all. Audit, which had it all along, does not get it a second time.
-        await using (var connection = await new ConnectionFactory { Uri = new Uri(api.RabbitMqConnectionString) }.CreateConnectionAsync(Cancellation))
+        await using (var connection = await new ConnectionFactory { Uri = new Uri(_bank.RabbitMqConnectionString) }.CreateConnectionAsync(Cancellation))
         {
-            (await DeadLetterReplay.ReplayAsync(connection, api.Exchange, NotificationsModule.ConsumerName, credited, Cancellation)).ShouldBe(1);
+            (await DeadLetterReplay.ReplayAsync(connection, _bank.Exchange, NotificationsModule.ConsumerName, credited, Cancellation)).ShouldBe(1);
         }
 
         await DeliverAsync();
         // Newest first: the deposit of 250 is told last, after the one of 5.
-        (await TextsAboutAsync(_ahmet.Http, account.Id)).ShouldBe(
+        (await TextsAboutAsync(_ahmet, account.Id)).ShouldBe(
         [
             $"{Notification.Mask(account.Id)} ile biten hesabınıza 250,00 TRY geldi.",
             $"{Notification.Mask(account.Id)} ile biten hesabınıza 5,00 TRY geldi.",
@@ -232,12 +241,12 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
     {
         await RelayAllAsync();
 
-        var notifications = _consumers.Services.GetRequiredService<RabbitMqConsumer<NotificationsDbContext>>();
+        var notifications = _notificationsConsumer.Services.GetRequiredService<RabbitMqConsumer<NotificationsDbContext>>();
         while (await notifications.ConsumeOnceAsync(Cancellation))
         {
         }
 
-        var audit = _consumers.Services.GetRequiredService<RabbitMqConsumer<AuditDbContext>>();
+        var audit = _auditConsumer.Services.GetRequiredService<RabbitMqConsumer<AuditDbContext>>();
         while (await audit.ConsumeOnceAsync(Cancellation))
         {
         }
@@ -245,9 +254,9 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
 
     private async Task RelayAllAsync()
     {
-        await RelayAsync<LedgerDbContext>(api);
-        await RelayAsync<TransfersDbContext>(api);
-        await RelayAsync<IdentityModuleDbContext>(api);
+        await RelayAsync<LedgerDbContext>(_bank);
+        await RelayAsync<TransfersDbContext>(_bank);
+        await RelayAsync<IdentityModuleDbContext>(_bank);
     }
 
     private static async Task RelayAsync<TContext>(WebApplicationFactory<Program> host)
@@ -265,14 +274,14 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
     private async Task<int> WaitingAsync<TContext>()
         where TContext : DbContext
     {
-        await using var scope = api.Services.CreateAsyncScope();
+        await using var scope = _bank.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<TContext>().Set<OutboxMessage>()
             .CountAsync(message => message.PublishedAt == null, Cancellation);
     }
 
     private async Task<Guid> StuckTransferAsync(Guid sourceAccountId)
     {
-        await using var scope = api.Services.CreateAsyncScope();
+        await using var scope = _bank.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TransfersDbContext>();
 
         // Old enough for the recovery job, which leaves young transfers to the request still working on them.
@@ -284,37 +293,37 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
 
     private async Task<int> RecoverAsync()
     {
-        await using var scope = api.Services.CreateAsyncScope();
+        await using var scope = _bank.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<StuckTransferRecovery>().RunOnceAsync(Cancellation);
     }
 
     private async Task<Guid> LedgerMessageAsync(string type, Guid accountId)
     {
-        await using var scope = api.Services.CreateAsyncScope();
+        await using var scope = _bank.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<LedgerDbContext>().Database
             .SqlQuery<Guid>($"SELECT id AS \"Value\" FROM ledger.outbox WHERE type = {type} AND payload ->> 'accountId' = {accountId.ToString()}")
             .SingleAsync(Cancellation);
     }
 
     /// <summary>As the owner of the table: the application role may not rename it.</summary>
-    private Task NotificationsTableAsync(string sql) => api.AsOwnerAsync(sql);
+    private Task NotificationsTableAsync(string sql) => service.AsOwnerAsync(sql);
 
     private async Task<List<AuditRecord>> AuditAsync(System.Linq.Expressions.Expression<Func<AuditRecord, bool>> which)
     {
-        await using var scope = api.Services.CreateAsyncScope();
+        await using var scope = _bank.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<AuditDbContext>().Records.AsNoTracking().Where(which).ToListAsync(Cancellation);
     }
 
     private async Task<AuditChainReport> VerifyAuditAsync()
     {
-        await using var scope = api.Services.CreateAsyncScope();
+        await using var scope = _bank.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<AuditChainVerifier>().VerifyAsync(Cancellation);
     }
 
     private async Task<List<BasicGetResult>> DeadLettersAsync(string consumer, Guid messageId)
     {
-        var queue = RabbitMqTopology.DeadLetterQueueName(RabbitMqTopology.QueueName(api.Exchange, consumer));
-        await using var dead = await BrokerProbe.ReadQueueAsync(api.RabbitMqConnectionString, api.Exchange, queue);
+        var queue = RabbitMqTopology.DeadLetterQueueName(RabbitMqTopology.QueueName(_bank.Exchange, consumer));
+        await using var dead = await BrokerProbe.ReadQueueAsync(_bank.RabbitMqConnectionString, _bank.Exchange, queue);
         var taken = await dead.DrainUntilAsync(messages => messages.Any(message => message.BasicProperties.MessageId == messageId.ToString()));
         return [.. taken.Where(message => message.BasicProperties.MessageId == messageId.ToString())];
     }
@@ -325,8 +334,9 @@ public sealed class FailureScenarioTests(BankingApiFactory api) : IClassFixture<
             : null;
 
     /// <summary>The texts of the caller's notifications about one account, newest first.</summary>
-    private static async Task<List<string>> TextsAboutAsync(HttpClient client, Guid accountId)
+    private async Task<List<string>> TextsAboutAsync(BankingClient customer, Guid accountId)
     {
+        using var client = service.CreateClientOf(customer);
         var list = await client.GetFromJsonAsync<NotificationListDto>(new Uri("/notifications?limit=100", UriKind.Relative), Cancellation);
         return [.. list!.Items.Select(notification => notification.Text).Where(text => text.StartsWith(Notification.Mask(accountId), StringComparison.Ordinal))];
     }

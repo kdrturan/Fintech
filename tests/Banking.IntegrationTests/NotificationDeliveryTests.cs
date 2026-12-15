@@ -13,7 +13,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
-using Npgsql;
 
 namespace Banking.IntegrationTests;
 
@@ -23,31 +22,31 @@ namespace Banking.IntegrationTests;
 /// Except in the first test, addresses come from a stand-in directory (<see cref="_delivery"/>), so notifications can be
 /// stored for users nobody registered; asking Identity for them is <see cref="RecipientDirectoryTests"/>.
 /// </summary>
-public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixture mailpit, PostgresFixture postgres)
-    : IClassFixture<BankingApiFactory>, IAsyncLifetime
+public sealed class NotificationDeliveryTests(NotificationsServiceFactory service, MailpitFixture mailpit, PostgresFixture postgres)
+    : IClassFixture<NotificationsServiceFactory>, IAsyncLifetime
 {
     private const string GoneAddress = "ayse.yilmaz@gone.example";
 
-    /// <summary>The class's API with addresses made of the user's id: <c>{id}@customers.banking.invalid</c>, which Mailpit takes.</summary>
-    private readonly WebApplicationFactory<Program> _delivery = api.WithWebHostBuilder(builder =>
+    /// <summary>The class's service with addresses made of the user's id: <c>{id}@customers.banking.invalid</c>, which Mailpit takes.</summary>
+    private readonly WebApplicationFactory<ServiceProgram> _delivery = service.WithWebHostBuilder(builder =>
         builder.ConfigureTestServices(services => services.AddSingleton<IRecipientDirectory>(new Recipients(Guid.Empty))));
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     /// <summary>Each test starts with nothing waiting: a round takes whatever waits, also what another test left.</summary>
-    public async ValueTask InitializeAsync() => await SqlAsync("DELETE FROM notifications.notifications");
+    public async ValueTask InitializeAsync() => await service.SqlAsync("DELETE FROM notifications.notifications");
 
     public async ValueTask DisposeAsync() => await _delivery.DisposeAsync();
 
     [Fact]
     public async Task An_event_is_stored_first_and_sent_by_the_next_round_once_to_the_address_identity_has()
     {
-        // A real customer: the class's API asks itself for the address, over HTTP, as Notifications will from afar.
+        // A real customer of the bank: the service asks it for the address, over HTTP.
         var address = $"ayse.{Guid.NewGuid():N}@{MailpitFixture.TakenDomain}";
-        var (user, _) = await api.RegisterAndSignInAsync(address);
+        var (user, _) = await service.Bank.RegisterAndSignInAsync(address);
         var account = Guid.CreateVersion7();
         var payload = $$"""{"accountId":"{{account}}","ownerId":"{{user}}","amount":250,"currency":"TRY"}""";
-        await using (var scope = api.Services.CreateAsyncScope())
+        await using (var scope = service.Services.CreateAsyncScope())
         {
             var inbox = scope.ServiceProvider.GetRequiredService<InboxProcessor<NotificationsDbContext>>();
             await inbox.ProcessAsync(new IncomingMessage(Guid.CreateVersion7(), AccountCredited.EventType, payload), Cancellation);
@@ -58,7 +57,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
         stored.DeliveredAt.ShouldBeNull();
         (await mailpit.SentToAsync(address)).ShouldBeEmpty();
 
-        (await RunAsync(api)).ShouldBe(1);
+        (await RunAsync(service)).ShouldBe(1);
 
         var mail = (await mailpit.SentToAsync(address)).ShouldHaveSingleItem();
         mail.From.Address.ShouldBe("no-reply@banking.example");
@@ -70,7 +69,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
         sent.DeliveredAt.ShouldNotBeNull();
         sent.DeliveryAttempts.ShouldBe(0);
 
-        (await RunAsync(api)).ShouldBe(0);
+        (await RunAsync(service)).ShouldBe(0);
         (await mailpit.SentToAsync(address)).Count.ShouldBe(1);
     }
 
@@ -115,7 +114,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
                 (await OnlyRowOfAsync(gone.UserId)).DeliverySetAsideAt.ShouldBeNull();
                 (await RunAsync(host)).ShouldBe(1);
                 (await OnlyRowOfAsync(gone.UserId)).DeliveryAttempts.ShouldBe(attempt);
-                await SqlAsync("UPDATE notifications.notifications SET next_delivery_at = now() WHERE next_delivery_at IS NOT NULL");
+                await service.SqlAsync("UPDATE notifications.notifications SET next_delivery_at = now() WHERE next_delivery_at IS NOT NULL");
             }
 
             (await OnlyRowOfAsync(gone.UserId)).DeliverySetAsideAt.ShouldNotBeNull();
@@ -126,7 +125,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
         (await RunAsync(_delivery)).ShouldBe(0);
 
         using var output = new StringWriter();
-        Func<string, string?> settings = name => name == "ConnectionStrings__Banking" ? api.ConnectionString : null;
+        Func<string, string?> settings = name => name == "ConnectionStrings__Notifications" ? service.ConnectionString : null;
         (await OpsCommands.RunAsync(["notifications", "release", "--notification", Guid.NewGuid().ToString()], settings, output, Cancellation)).ShouldBe(0);
         (await OpsCommands.RunAsync(["notifications", "release", "--notification", gone.Id.ToString()], settings, output, Cancellation)).ShouldBe(0);
         output.ToString().ShouldContain("0 notification(s) given back");
@@ -271,7 +270,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
     public async Task The_background_loop_sends_by_itself_and_measures_what_waits_and_what_is_set_aside()
     {
         var (gone, fine) = (await StoreAsync(), await StoreAsync());
-        await SqlAsync($"UPDATE notifications.notifications SET created_at = now() - interval '1 hour' WHERE id = '{gone.Id}'");
+        await service.SqlAsync($"UPDATE notifications.notifications SET created_at = now() - interval '1 hour' WHERE id = '{gone.Id}'");
         await using var host = WithRecipients(gone.UserId, builder => builder
             .UseSetting("NotificationDelivery:Interval", "00:00:00.1")
             .UseSetting("NotificationDelivery:MaxAttempts", "2")
@@ -282,7 +281,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
         // One failed attempt so far: it still waits, since an hour, and is not set aside.
         (await Meters.ObserveAsync(age, seconds => seconds > 0)).ShouldBeInRange(3600, 3700);
         (await Meters.ObserveAsync(setAside, count => count == 0)).ShouldBe(0);
-        await SqlAsync("UPDATE notifications.notifications SET next_delivery_at = now() WHERE next_delivery_at IS NOT NULL");
+        await service.SqlAsync("UPDATE notifications.notifications SET next_delivery_at = now() WHERE next_delivery_at IS NOT NULL");
         await Meters.ObserveAsync(setAside, count => count == 1);
 
         // Set aside is not waiting: it has its own number, and would hide everything younger in this one.
@@ -318,7 +317,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
     [InlineData("Smtp:UserName", "bank")]
     public void Wrong_delivery_settings_stop_the_application_from_starting(string key, string value)
     {
-        using var misconfigured = api.WithWebHostBuilder(builder => builder.UseSetting(key, value));
+        using var misconfigured = service.WithWebHostBuilder(builder => builder.UseSetting(key, value));
 
         Should.Throw<Exception>(() => misconfigured.Services).Message.ShouldContain(key);
     }
@@ -327,7 +326,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
     public async Task Notifications_from_before_the_delivery_are_not_sent_when_it_arrives()
     {
         // A database as it was before 6.2, with a notification in it.
-        var database = await postgres.CreateDatabaseAsync();
+        var database = await postgres.CreateNotificationsDatabaseAsync();
         var options = new DbContextOptionsBuilder<NotificationsDbContext>()
             .UseNpgsql(database.Owner, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", NotificationsDbContext.Schema))
             .UseSnakeCaseNamingConvention()
@@ -347,7 +346,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
     private async Task<Notification> StoreAsync()
     {
         var notification = Notification.MoneyIn(Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), 10m, "TRY");
-        await using var scope = api.Services.CreateAsyncScope();
+        await using var scope = service.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<NotificationsDbContext>();
         db.Notifications.Add(notification);
         await db.SaveChangesAsync(Cancellation);
@@ -356,23 +355,15 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
 
     private async Task<Notification> OnlyRowOfAsync(Guid userId)
     {
-        await using var scope = api.Services.CreateAsyncScope();
+        await using var scope = service.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<NotificationsDbContext>().Notifications.AsNoTracking()
             .SingleAsync(notification => notification.UserId == userId, Cancellation);
     }
 
-    private static async Task<int> RunAsync(WebApplicationFactory<Program> host, CancellationToken? cancellation = null)
+    private static async Task<int> RunAsync(WebApplicationFactory<ServiceProgram> host, CancellationToken? cancellation = null)
     {
         await using var scope = host.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<NotificationDelivery>().RunOnceAsync(cancellation ?? Cancellation);
-    }
-
-    private async Task SqlAsync(string sql)
-    {
-        await using var connection = new NpgsqlConnection(api.ConnectionString);
-        await connection.OpenAsync(Cancellation);
-        await using var command = new NpgsqlCommand(sql, connection);
-        await command.ExecuteNonQueryAsync(Cancellation);
     }
 
     private static ScriptedSmtpServer Misbehaving(string command, string answer, int times = int.MaxValue)
@@ -385,7 +376,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
         }).Start();
     }
 
-    private WebApplicationFactory<Program> WithServer(ScriptedSmtpServer server, Action<IWebHostBuilder>? more = null) =>
+    private WebApplicationFactory<ServiceProgram> WithServer(ScriptedSmtpServer server, Action<IWebHostBuilder>? more = null) =>
         _delivery.WithWebHostBuilder(builder =>
         {
             builder.UseSetting("Smtp:Host", "127.0.0.1");
@@ -395,14 +386,14 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
         });
 
     /// <summary>One user's address is one Mailpit refuses; everyone else's is taken.</summary>
-    private WebApplicationFactory<Program> WithRecipients(Guid goneUser, Action<IWebHostBuilder>? more = null) =>
+    private WebApplicationFactory<ServiceProgram> WithRecipients(Guid goneUser, Action<IWebHostBuilder>? more = null) =>
         _delivery.WithWebHostBuilder(builder =>
         {
             builder.ConfigureTestServices(services => services.AddSingleton<IRecipientDirectory>(new Recipients(goneUser)));
             more?.Invoke(builder);
         });
 
-    private WebApplicationFactory<Program> WithSender(Func<INotificationSender, INotificationSender> wrap) =>
+    private WebApplicationFactory<ServiceProgram> WithSender(Func<INotificationSender, INotificationSender> wrap) =>
         _delivery.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             var registered = services.Last(service => service.ServiceType == typeof(INotificationSender)).ImplementationType!;

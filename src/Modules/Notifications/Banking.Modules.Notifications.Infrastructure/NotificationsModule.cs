@@ -66,8 +66,7 @@ public static class NotificationsModule
     }
 
     /// <summary>
-    /// Addresses come from Identity, over HTTP even in the monolith, with a token of this module's own (6.3). Moving the
-    /// module out (6.4) then changes <c>IdentityClient:BaseUrl</c> and nothing else.
+    /// Addresses come from Identity, over HTTP, with a token of this service's own (6.3).
     /// </summary>
     private static void AddIdentityRecipients(this IServiceCollection services, IConfiguration configuration)
     {

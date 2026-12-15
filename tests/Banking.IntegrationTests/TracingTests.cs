@@ -20,13 +20,16 @@ namespace Banking.IntegrationTests;
 /// <summary>
 /// Traces of the real API (5.3): a request, the event it wrote to the outbox, the relay's publishing and a consumer's
 /// handling are one trace, though they happen in three loops, seconds apart. Each test sends its own
-/// <c>traceparent</c>, so it knows the trace id to look for.
+/// <c>traceparent</c>, so it knows the trace id to look for. Spans are captured once, through the bank's host: activity
+/// listeners are process wide, so it sees the Notifications service's spans too.
 /// </summary>
-public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingApiFactory>
+public sealed class TracingTests(NotificationsServiceFactory service) : IClassFixture<NotificationsServiceFactory>
 {
+    private readonly BankingApiFactory _bank = service.Bank;
+
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
-    private string AuditQueue => RabbitMqTopology.QueueName(api.Exchange, AuditModule.ConsumerName);
+    private string AuditQueue => RabbitMqTopology.QueueName(_bank.Exchange, AuditModule.ConsumerName);
 
     [Fact]
     public async Task A_request_its_event_and_a_consumer_handling_it_are_one_trace()
@@ -51,7 +54,7 @@ public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingA
         // ...the relay publishes as its child, seconds later and in another loop...
         var publish = await spans.SingleAsync(trace, span => span.Kind == ActivityKind.Producer);
         publish.ParentSpanId.ShouldBe(request.SpanId);
-        publish.DisplayName.ShouldBe($"publish {api.Exchange}");
+        publish.DisplayName.ShouldBe($"publish {_bank.Exchange}");
         publish.GetTagItem("messaging.message.id").ShouldBe(stored.Id.ToString());
 
         // ...and the consumer continues from the message's headers, with its own database work inside.
@@ -88,7 +91,7 @@ public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingA
 
         // As a background job would store one: no request, no trace.
         Activity.Current.ShouldBeNull();
-        var message = OutboxMessage.Create(AccountOpened.EventType, new AccountOpened(Guid.CreateVersion7(), api.CustomerId, "TRY"));
+        var message = OutboxMessage.Create(AccountOpened.EventType, new AccountOpened(Guid.CreateVersion7(), _bank.CustomerId, "TRY"));
         await using (var scope = host.Services.CreateAsyncScope())
         {
             var ledger = scope.ServiceProvider.GetRequiredService<LedgerDbContext>();
@@ -114,8 +117,8 @@ public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingA
 
         // No message id: the consumer cannot tell a second delivery from the first, and rejects it.
         await BrokerProbe.PublishAsync(
-            api.RabbitMqConnectionString,
-            api.Exchange,
+            _bank.RabbitMqConnectionString,
+            _bank.Exchange,
             AccountOpened.EventType,
             "{}",
             messageId: null,
@@ -132,27 +135,27 @@ public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingA
     {
         var spans = new CapturedSpans();
         await using var host = await StartAsync(spans);
-        var notifications = host.Services.GetRequiredService<RabbitMqConsumer<NotificationsDbContext>>();
+        var notifications = service.Services.GetRequiredService<RabbitMqConsumer<NotificationsDbContext>>();
         await notifications.DeclareAsync(Cancellation);
         var (trace, caller, header) = CapturedSpans.NewTrace();
 
         await BrokerProbe.PublishAsync(
-            api.RabbitMqConnectionString,
-            api.Exchange,
+            _bank.RabbitMqConnectionString,
+            _bank.Exchange,
             AccountCredited.EventType,
             "not json",
             messageId: Guid.CreateVersion7().ToString(),
             headers: new Dictionary<string, object?> { [MessagingTelemetry.TraceParentHeader] = header });
 
         // Audit takes every event and would try this one too; it is not what this test is about.
-        await BrokerProbe.PurgeAsync(api.RabbitMqConnectionString, api.Exchange, AuditQueue);
+        await BrokerProbe.PurgeAsync(_bank.RabbitMqConnectionString, _bank.Exchange, AuditQueue);
         while (await notifications.ConsumeOnceAsync(Cancellation))
         {
         }
 
         var process = await spans.SingleAsync(
             trace,
-            span => span.Kind == ActivityKind.Consumer && span.DisplayName == $"process {RabbitMqTopology.QueueName(api.Exchange, NotificationsModule.ConsumerName)}");
+            span => span.Kind == ActivityKind.Consumer && span.DisplayName == $"process {RabbitMqTopology.QueueName(_bank.Exchange, NotificationsModule.ConsumerName)}");
         process.ParentSpanId.ShouldBe(caller);
         process.Status.ShouldBe(ActivityStatusCode.Error);
 
@@ -164,14 +167,15 @@ public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingA
     public async Task Every_failed_delivery_of_a_message_is_a_failed_span_in_its_trace()
     {
         var spans = new CapturedSpans();
-        await using var host = await StartAsync(spans, builder => builder.UseSetting("MessageConsumers:RetryDelay", "00:00:00.001"));
-        var notifications = host.Services.GetRequiredService<RabbitMqConsumer<NotificationsDbContext>>();
+        await using var host = await StartAsync(spans);
+        await using var impatient = service.WithWebHostBuilder(builder => builder.UseSetting("MessageConsumers:RetryDelay", "00:00:00.001"));
+        var notifications = impatient.Services.GetRequiredService<RabbitMqConsumer<NotificationsDbContext>>();
         await notifications.DeclareAsync(Cancellation);
         using var http = host.CreateClient();
         var account = await new BankingClient(http, http).OpenAccountAsync();
         var (trace, _, header) = CapturedSpans.NewTrace();
 
-        using var teller = api.CreateTellerClient();
+        using var teller = _bank.CreateTellerClient();
         teller.DefaultRequestHeaders.Add("traceparent", header);
         using (var deposited = await new BankingClient(http, teller).DepositAsync(account.Id, 250m))
         {
@@ -193,7 +197,7 @@ public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingA
         }
 
         // One span per delivery, each a failure, all in the deposit's trace; then the queue set the message aside.
-        var queue = $"process {RabbitMqTopology.QueueName(api.Exchange, NotificationsModule.ConsumerName)}";
+        var queue = $"process {RabbitMqTopology.QueueName(_bank.Exchange, NotificationsModule.ConsumerName)}";
         await spans.SingleAsync(trace, span => span.Kind == ActivityKind.Producer && span.GetTagItem("messaging.rabbitmq.destination.routing_key") as string == AccountCredited.EventType);
         var deliveries = spans.Of(trace).Where(span => span.DisplayName == queue).ToList();
         deliveries.Count.ShouldBe(RabbitMqTopology.MaxDeliveries);
@@ -210,7 +214,7 @@ public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingA
         var (trace, _, header) = CapturedSpans.NewTrace();
         await OpenAccountAsync(host, header);
 
-        await using (await BrokerProbe.RefuseEverythingAsync(api.RabbitMqConnectionString, api.Exchange))
+        await using (await BrokerProbe.RefuseEverythingAsync(_bank.RabbitMqConnectionString, _bank.Exchange))
         {
             await Should.ThrowAsync<Exception>(() => DeliverAsync(host));
         }
@@ -257,7 +261,7 @@ public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingA
     public async Task Traces_and_metrics_go_over_otlp_when_an_endpoint_is_configured()
     {
         await using var receiver = await OtlpReceiver.StartAsync();
-        await using var host = api.WithWebHostBuilder(builder => builder
+        await using var host = _bank.WithWebHostBuilder(builder => builder
             .UseSetting(BankingLogging.OtlpEndpointKey, receiver.Endpoint)
             .UseSetting("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
             .UseSetting("OTEL_BSP_SCHEDULE_DELAY", "100")
@@ -270,8 +274,8 @@ public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingA
         // While the host is alive: the exporters send in batches, every 100 ms here.
         var traces = await ReceivedAsync(receiver, "/v1/traces", "GET accounts");
         var metrics = await ReceivedAsync(receiver, "/v1/metrics", "http.server.request.duration");
-        traces.ShouldContain(BankingLogging.ServiceName);
-        metrics.ShouldContain(BankingLogging.ServiceName);
+        traces.ShouldContain("banking-api");
+        metrics.ShouldContain("banking-api");
 
         // The same instance as the logs' (LoggingTests), so a receiver shows one service, not two.
         traces.ShouldContain(BankingLogging.ServiceInstanceId);
@@ -280,7 +284,7 @@ public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingA
 
     private async Task<WebApplicationFactory<Program>> StartAsync(CapturedSpans spans, Action<IWebHostBuilder>? configure = null)
     {
-        var host = api.WithWebHostBuilder(builder =>
+        var host = _bank.WithWebHostBuilder(builder =>
         {
             spans.Install(builder);
             configure?.Invoke(builder);
@@ -308,7 +312,7 @@ public sealed class TracingTests(BankingApiFactory api) : IClassFixture<BankingA
     }
 
     /// <summary>As the owner of the table: the application role may not rename it.</summary>
-    private Task NotificationsSqlAsync(string sql) => api.AsOwnerAsync(sql);
+    private Task NotificationsSqlAsync(string sql) => service.AsOwnerAsync(sql);
 
     /// <summary>One round of the Ledger's relay, then the Audit consumer until its queue is empty.</summary>
     private static async Task DeliverAsync(WebApplicationFactory<Program> host)

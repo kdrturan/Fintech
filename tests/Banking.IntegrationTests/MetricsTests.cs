@@ -1,12 +1,9 @@
 using System.Net;
-using System.Text.Json;
 using Banking.Messaging;
 using Banking.Messaging.Inbox;
 using Banking.Messaging.RabbitMq;
 using Banking.Modules.Audit.Infrastructure.Chain;
 using Banking.Modules.Audit.Infrastructure.Persistence;
-using Banking.Modules.Ledger.Contracts;
-using Banking.Modules.Notifications.Infrastructure.Persistence;
 using Banking.Modules.Transfers.Domain;
 using Banking.Modules.Transfers.Infrastructure;
 using Banking.Modules.Transfers.Infrastructure.Persistence;
@@ -106,41 +103,6 @@ public sealed class MetricsTests(BankingApiFactory api) : IClassFixture<BankingA
     }
 
     [Fact]
-    public async Task A_message_that_fails_on_every_delivery_is_counted_once_when_the_queue_sets_it_aside()
-    {
-        await using var host = api.WithWebHostBuilder(builder => builder.UseSetting("MessageConsumers:RetryDelay", "00:00:00.001"));
-        var notifications = host.Services.GetRequiredService<RabbitMqConsumer<NotificationsDbContext>>();
-        await notifications.DeclareAsync(Cancellation);
-        using var dead = Meters.Collect<long>(host.Services, MessagingMetrics.MeterName, MessagingMetrics.DeadLettered);
-
-        // A credit the handler reads without trouble, but cannot store: its table is gone.
-        var credit = new AccountCredited(Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), api.CustomerId, 10m, "TRY");
-        await BrokerProbe.PublishAsync(
-            api.RabbitMqConnectionString,
-            api.Exchange,
-            AccountCredited.EventType,
-            JsonSerializer.Serialize(credit, JsonSerializerOptions.Web),
-            Guid.CreateVersion7().ToString());
-
-        await NotificationsSqlAsync("ALTER TABLE notifications.notifications RENAME TO notifications_gone");
-        try
-        {
-            while (await notifications.ConsumeOnceAsync(Cancellation))
-            {
-            }
-        }
-        finally
-        {
-            await NotificationsSqlAsync("ALTER TABLE notifications.notifications_gone RENAME TO notifications");
-        }
-
-        // Five deliveries, five failures, one message set aside.
-        var measurement = dead.GetMeasurementSnapshot().ShouldHaveSingleItem();
-        measurement.Tags[MessagingMetrics.ConsumerTag].ShouldBe("notifications");
-        measurement.Tags[MessagingMetrics.ReasonTag].ShouldBe(MessagingMetrics.DeliveryLimit);
-    }
-
-    [Fact]
     public async Task The_audit_chain_reads_intact_until_a_record_is_slipped_in_past_the_application()
     {
         // Verification is off in this class's host: before any walk along the chain there is no value at all.
@@ -221,6 +183,4 @@ public sealed class MetricsTests(BankingApiFactory api) : IClassFixture<BankingA
 
     /// <summary>As the owner of the tables: the application role may not rename them.</summary>
     private Task AuditSqlAsync(string sql) => api.AsOwnerAsync(sql);
-
-    private Task NotificationsSqlAsync(string sql) => api.AsOwnerAsync(sql);
 }

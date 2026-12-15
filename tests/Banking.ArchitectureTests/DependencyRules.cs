@@ -39,9 +39,17 @@ internal static class DependencyRules
             to.Layer is Layer.SharedKernel or Layer.Web or Layer.Contracts
             || (from.IsInSameModuleAs(to) && to.Layer is Layer.Application),
 
-        // Composition root wires modules together through their Infrastructure and Presentation entry points.
-        Layer.Host => to.Layer is Layer.SharedKernel or Layer.Web or Layer.Messaging or Layer.Contracts or Layer.Infrastructure or Layer.Presentation,
+        // Composition root wires the modules it hosts together through their Infrastructure and Presentation entry points.
+        Layer.Host =>
+            to.Layer is Layer.SharedKernel or Layer.Web or Layer.Messaging or Layer.Contracts
+            || (to.Layer is Layer.Infrastructure or Layer.Presentation && from.Name == HostOf(to.Module)),
 
         _ => throw new ArgumentOutOfRangeException(nameof(from), from.Layer, "Unknown layer."),
     };
+
+    /// <summary>
+    /// Each module runs in one process. Notifications left the monolith (6.4): hosted in both, two processes would read
+    /// its queue into two databases, and each customer would see half of their notifications.
+    /// </summary>
+    private static string HostOf(string? module) => module == "Notifications" ? "Banking.Notifications.Service" : "Banking.Api";
 }

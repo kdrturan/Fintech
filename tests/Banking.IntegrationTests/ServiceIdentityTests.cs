@@ -62,7 +62,6 @@ public sealed class ServiceIdentityTests(BankingApiFactory api) : IClassFixture<
     [Theory]
     [InlineData("/me")]
     [InlineData("/accounts")]
-    [InlineData("/notifications")]
     public async Task A_service_token_is_no_users_token(string path)
     {
         using var client = api.CreateAnonymousClient();
@@ -209,25 +208,11 @@ public sealed class ServiceIdentityTests(BankingApiFactory api) : IClassFixture<
     [InlineData("ServiceClients:notifications:SecretHashes:0", BankingApiFactory.ServiceSecret, "ServiceClients:notifications:SecretHashes must be SHA-256")]
     [InlineData("ServiceClients:notifications:Scopes:0", "everything", "ServiceClients:notifications:Scopes may only name")]
     [InlineData("ServiceClients:reports:Scopes:0", IdentityInternalApi.ReadContactScope, "ServiceClients:reports:SecretHashes needs")]
-    [InlineData("IdentityClient:BaseUrl", "ftp://identity/", "IdentityClient:BaseUrl")]
-    [InlineData("IdentityClient:ClientSecret", "short", "IdentityClient:ClientSecret")]
-    [InlineData("IdentityClient:ClientId", "", "IdentityClient:ClientId")]
-    [InlineData("IdentityClient:Timeout", "00:01:00", "IdentityClient:Timeout")]
     public void Wrong_service_identity_settings_stop_the_application_from_starting(string key, string value, string expected)
     {
         using var misconfigured = api.WithWebHostBuilder(builder => builder.UseSetting(key, value));
 
         Should.Throw<Exception>(() => misconfigured.Services).Message.ShouldContain(expected);
-    }
-
-    [Fact]
-    public void Identity_over_plain_http_needs_to_be_allowed()
-    {
-        using var misconfigured = api.WithWebHostBuilder(builder => builder
-            .UseSetting("IdentityClient:BaseUrl", "http://identity.internal/")
-            .UseSetting("IdentityClient:AllowHttp", "false"));
-
-        Should.Throw<Exception>(() => misconfigured.Services).Message.ShouldContain("IdentityClient:BaseUrl");
     }
 
     /// <summary>A token request as an OAuth client sends it, by default from the Notifications client with its secret.</summary>

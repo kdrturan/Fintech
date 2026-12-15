@@ -39,6 +39,7 @@ internal sealed record Component(string Name, string? Module, Layer Layer, IRead
             ["Banking", "Web"] => new(name, null, Layer.Web, dependencies),
             ["Banking", "Messaging"] => new(name, null, Layer.Messaging, dependencies),
             ["Banking", "Api"] => new(name, null, Layer.Host, dependencies),
+            ["Banking", var module, "Service"] => new(name, module, Layer.Host, dependencies),
             _ => throw new InvalidOperationException(
                 $"Assembly '{name}' does not follow a known naming convention. Classify it in {nameof(Component)}.{nameof(From)}."),
         };

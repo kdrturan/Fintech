@@ -39,6 +39,10 @@
     <Project Path="src/Modules/Transfers/Banking.Modules.Transfers.Infrastructure/Banking.Modules.Transfers.Infrastructure.csproj" Id="b94b53b6-9a50-4815-9111-8a78b3ce5e00" />
     <Project Path="src/Modules/Transfers/Banking.Modules.Transfers.Presentation/Banking.Modules.Transfers.Presentation.csproj" />
   </Folder>
+  <Folder Name="/src/Services/" />
+  <Folder Name="/src/Services/Notifications/">
+    <Project Path="src/Services/Notifications/Banking.Notifications.Service/Banking.Notifications.Service.csproj" />
+  </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/Banking.Ops/Banking.Ops.csproj" />
   </Folder>
