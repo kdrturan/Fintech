@@ -24,6 +24,12 @@ public sealed class JwtSettings
     public string Audience { get; set; } = string.Empty;
 
     /// <summary>
+    /// The audience of tokens a service gets in its own name (<see cref="ServiceAuthentication"/>). Never the same as
+    /// <see cref="Audience"/>: then a service's token would pass for a user's on every customer endpoint.
+    /// </summary>
+    public string ServiceAudience { get; set; } = string.Empty;
+
+    /// <summary>
     /// The RSA private key that signs new tokens, as base64 of its PKCS#8 encoding. It never goes into the repository:
     /// user-secrets in development, a secret store in production.
     /// </summary>

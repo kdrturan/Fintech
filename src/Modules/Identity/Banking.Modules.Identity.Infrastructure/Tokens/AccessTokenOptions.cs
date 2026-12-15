@@ -17,4 +17,13 @@ public sealed class AccessTokenOptions
 
     /// <summary>Short on purpose: a stolen token cannot be revoked, it can only expire.</summary>
     public TimeSpan AccessTokenLifetime { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// The audience of service tokens, which must differ from <see cref="Audience"/>: Banking.Web checks that, since
+    /// with one audience a service's token would be taken for a user's on every customer endpoint.
+    /// </summary>
+    public string ServiceAudience { get; set; } = string.Empty;
+
+    /// <summary>Shorter than a user's: a service asks again whenever it needs one, without anyone typing a password.</summary>
+    public TimeSpan ServiceTokenLifetime { get; set; } = TimeSpan.FromMinutes(5);
 }

@@ -49,11 +49,14 @@ public sealed class MailpitFixture : IAsyncLifetime
         return _container.DisposeAsync();
     }
 
-    /// <summary>Every e-mail one user was sent.</summary>
-    public async Task<IReadOnlyList<MailDto>> SentToAsync(Guid userId)
+    /// <summary>Every e-mail one user was sent, at the address a stand-in directory makes of their id.</summary>
+    public Task<IReadOnlyList<MailDto>> SentToAsync(Guid userId) => SentToAsync($"{userId:N}@{TakenDomain}");
+
+    /// <summary>Every e-mail sent to one address.</summary>
+    public async Task<IReadOnlyList<MailDto>> SentToAsync(string address)
     {
         var cancellation = TestContext.Current.CancellationToken;
-        var query = Uri.EscapeDataString($"to:{userId:N}@{TakenDomain}");
+        var query = Uri.EscapeDataString($"to:{address}");
         var found = await _http.GetFromJsonAsync<SearchDto>(new Uri($"/api/v1/search?query={query}", UriKind.Relative), cancellation);
 
         var mails = new List<MailDto>();

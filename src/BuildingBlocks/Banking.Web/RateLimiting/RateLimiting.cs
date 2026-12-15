@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -59,12 +60,14 @@ public static class RateLimiting
 
     /// <summary>
     /// Goes after authentication, which says who is calling, so the general limit can count per customer. Health probes
-    /// are never limited: an orchestrator that cannot reach them takes the instance out.
+    /// are never limited: an orchestrator that cannot reach them takes the instance out. Neither is an endpoint marked
+    /// <see cref="DisableRateLimitingAttribute"/>: only services call those, from inside the bank, as often as their
+    /// work needs, and the general limit would count them per address, together with every customer on that address.
     /// </summary>
     public static IApplicationBuilder UseBankingRateLimiting(this IApplicationBuilder app) =>
         app.Use(async (context, next) =>
         {
-            if (BankingTelemetry.IsHealthProbe(context))
+            if (BankingTelemetry.IsHealthProbe(context) || context.GetEndpoint()?.Metadata.GetMetadata<DisableRateLimitingAttribute>() is not null)
             {
                 await next(context);
                 return;

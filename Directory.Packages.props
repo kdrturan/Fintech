@@ -9,6 +9,8 @@
     <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="10.0.16" />
+    <!-- IHttpClientFactory, for projects without the ASP.NET Core framework reference: a module calling another service. -->
+    <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup Label="Identity">

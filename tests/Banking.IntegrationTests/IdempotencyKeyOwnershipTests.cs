@@ -151,6 +151,9 @@ public sealed class IdempotencyKeyOwnershipTests(BankingApiFactory api) : IClass
             .OfType<RouteEndpoint>()
             .Where(endpoint => endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods.Contains("POST") == true)
             .Where(endpoint => !endpoint.RoutePattern.RawText!.StartsWith("auth/", StringComparison.Ordinal))
+
+            // A service's sign-in (6.3): like auth/login, it changes nothing that a repeat could do twice.
+            .Where(endpoint => endpoint.RoutePattern.RawText != Banking.Modules.Identity.Contracts.IdentityInternalApi.TokenPath)
             .ToList();
 
         posts.Select(endpoint => endpoint.RoutePattern.RawText).ShouldBe(IdempotentPosts, ignoreOrder: true);

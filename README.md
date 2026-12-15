@@ -125,12 +125,15 @@ dotnet ef database update --connection "$OWNER" --project src/Modules/Audit/Bank
 
 In PowerShell, set it with `$OWNER = "Host=..."` and pass `--connection $OWNER`.
 
-Three secrets never go into the repository: a MediatR license key (free Community license, [ADR 0015](docs/adr/0015-use-mediatr.md)), the RSA key that signs access tokens, and the key of the audit hash chain. The API refuses to start without the two keys. Generate them in PowerShell and store all three with user-secrets. `SeedTeller` is optional: the API creates that teller when it starts, and without one nobody can pay cash in.
+Four secrets never go into the repository: a MediatR license key (free Community license, [ADR 0015](docs/adr/0015-use-mediatr.md)), the RSA key that signs access tokens, the key of the audit hash chain, and the Notifications service's client secret (see [Service identity](#service-identity)). The API refuses to start without the last three. Generate them in PowerShell and store them with user-secrets: Identity gets only the hash of the client secret, Notifications the secret itself. `SeedTeller` is optional: the API creates that teller when it starts, and without one nobody can pay cash in.
 
 ```powershell
 $rsa = [System.Security.Cryptography.RSA]::Create(2048)
 dotnet user-secrets set "Jwt:SigningKey" ([Convert]::ToBase64String($rsa.ExportPkcs8PrivateKey())) --project src/Banking.Api
 dotnet user-secrets set "AuditChain:Key" ([Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))) --project src/Banking.Api
+$secret = [System.Security.Cryptography.RandomNumberGenerator]::GetHexString(64, $true)
+dotnet user-secrets set "ServiceClients:notifications:SecretHashes:0" ([Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($secret)))) --project src/Banking.Api
+dotnet user-secrets set "IdentityClient:ClientSecret" $secret --project src/Banking.Api
 dotnet user-secrets set "MediatR:LicenseKey" "<your key>" --project src/Banking.Api
 dotnet user-secrets set "SeedTeller:Email" "teller@example.com" --project src/Banking.Api
 dotnet user-secrets set "SeedTeller:Password" "<12+ characters: upper, lower, digit and symbol>" --project src/Banking.Api
@@ -168,7 +171,7 @@ The Notifications consumer only stores a notification, in the same transaction a
 
 In development every e-mail ends in Mailpit, which delivers none: read them at `http://localhost:8025`. Elsewhere set `Smtp:Host`, `Smtp:Port`, `Smtp:From` and, if the server asks for them, `Smtp:UserName` and `Smtp:Password`; the API does not start without a host. The connection is encrypted (`Smtp:Security`: `StartTls` by default, or `TlsOnConnect`), and nothing is sent if the server offers no encryption. `None` is for Mailpit, and is refused together with a user name.
 
-**Not finished:** the address is a stand-in made of the user's id, `<id>@customers.banking.invalid`, a domain reserved to never exist. No customer is e-mailed until the address is asked from Identity, the next step of phase 6.
+The address is asked from Identity right before each e-mail goes out (`GET /internal/users/{id}/contact`), with the Notifications service's own token, and kept nowhere else: events carry no address, because the audit log keeps every event for good. A changed address is used from the next e-mail on. While Identity cannot be reached, refuses the service or answers with an error, nothing is counted and every e-mail waits, as during a mail server outage; a user Identity does not know (404) counts an attempt and is set aside after the last one.
 
 ### Signing keys
 
@@ -187,6 +190,16 @@ $next = [System.Security.Cryptography.RSA]::Create(2048)
 ```
 
 The application does not start with a key that cannot be read, one shorter than 2048 bits, a key listed twice, or both a signing key and a JWKS URL.
+
+### Service identity
+
+A service asks Identity in its own name, not a user's: OAuth 2.0 client credentials (RFC 6749 §4.4). It sends its client id and secret to `POST /internal/oauth/token` in a Basic header, each form-url-encoded first, with `grant_type=client_credentials`, and gets a token for 5 minutes (`Jwt:ServiceTokenLifetime`). Notifications keeps it until a minute before it expires, and fetches a new one once if Identity refuses it earlier.
+
+Identity knows its clients from configuration: `ServiceClients:{client id}:Scopes` and `ServiceClients:{client id}:SecretHashes`, the SHA-256 of each secret in hex; the secret itself is held by the client alone (`IdentityClient:ClientSecret`). To replace a secret, add the next one's hash as `SecretHashes:1`, give the client the next secret, then remove the previous hash.
+
+A service token is made for `Jwt:ServiceAudience` (`banking-internal`), a user's for `Jwt:Audience` (`banking-api`), and each is checked by a scheme of its own: a service token is refused on every customer endpoint, and a user's token, even the user's own, on every `/internal` endpoint. An endpoint opens itself to services with `[ServiceScope("...")]`; a service token without that scope gets 403. The two audiences must differ, or the API does not start.
+
+`/internal` is meant for the bank's own services and will not be forwarded by the gateway (phase 6). The address lookup is not rate limited, since Notifications asks once for every e-mail; the token endpoint is, like everything else.
 
 ### Retention
 
@@ -250,7 +263,7 @@ The OpenAPI document is served at `/openapi/v1.json` in Development. `src/Bankin
 
 ## API
 
-Every endpoint needs `Authorization: Bearer <access token>` except register, login, refresh and the key set.
+Every endpoint needs `Authorization: Bearer <access token>` except register, login, refresh and the key set. The `/internal` endpoints are for the bank's services, with a service token ([Service identity](#service-identity)).
 
 | Endpoint | Does | Idempotency-Key |
 |---|---|---|
@@ -268,6 +281,8 @@ Every endpoint needs `Authorization: Bearer <access token>` except register, log
 | `POST /transfers` | Moves money from the caller's own account; 201 `Completed` or 422 with `transferId` | required |
 | `GET /transfers/{id}` | Returns a transfer's status and failure reason (who requested it) | |
 | `GET /notifications` | The caller's notifications, newest first, in pages: `limit`, `after` | |
+| `POST /internal/oauth/token` | A service's token, for its client id and secret (client credentials) | |
+| `GET /internal/users/{id}/contact` | A user's e-mail address (services with `identity.contact.read`) | |
 
 Errors are RFC 9457 problem details with a stable `errorCode` ([ADR 0013](docs/adr/0013-http-api-layer.md)).
 

@@ -88,6 +88,16 @@ public sealed class JwtSettingsTests
     }
 
     [Fact]
+    public void Without_a_service_audience_the_application_does_not_start() =>
+        Failures(("Jwt:SigningKey", SigningKey), ("Jwt:ServiceAudience", ""))
+            .ShouldContain(failure => failure.StartsWith("Jwt:ServiceAudience must be configured", StringComparison.Ordinal));
+
+    [Fact]
+    public void A_service_audience_equal_to_the_users_audience_is_refused() =>
+        Failures(("Jwt:SigningKey", SigningKey), ("Jwt:ServiceAudience", "banking-api"))
+            .ShouldContain(failure => failure.StartsWith("Jwt:ServiceAudience must differ", StringComparison.Ordinal));
+
+    [Fact]
     public void A_key_has_the_same_id_whether_read_from_its_private_or_its_public_half()
     {
         var privateKey = PrivateKey(2048);
@@ -113,7 +123,8 @@ public sealed class JwtSettingsTests
     private static JwtSettings Settings(params (string Key, string Value)[] values)
     {
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection([new("Jwt:Issuer", "banking-api"), new("Jwt:Audience", "banking-api"), .. values.Select(value => new KeyValuePair<string, string?>(value.Key, value.Value))])
+            .AddInMemoryCollection([new("Jwt:Issuer", "banking-api"), new("Jwt:Audience", "banking-api"), new("Jwt:ServiceAudience", "banking-internal")])
+            .AddInMemoryCollection(values.Select(value => new KeyValuePair<string, string?>(value.Key, value.Value)))
             .Build();
 
         using var services = new ServiceCollection().AddJwtAuthentication(configuration).BuildServiceProvider();

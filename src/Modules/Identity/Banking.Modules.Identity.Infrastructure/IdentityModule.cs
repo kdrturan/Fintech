@@ -3,6 +3,7 @@ using Banking.Messaging;
 using Banking.Modules.Identity.Application;
 using Banking.Modules.Identity.Application.Abstractions;
 using Banking.Modules.Identity.Infrastructure.Persistence;
+using Banking.Modules.Identity.Infrastructure.ServiceClients;
 using Banking.Modules.Identity.Infrastructure.Sessions;
 using Banking.Modules.Identity.Infrastructure.Tokens;
 using Banking.Modules.Identity.Infrastructure.Users;
@@ -11,6 +12,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Banking.Modules.Identity.Infrastructure;
 
@@ -36,10 +38,19 @@ public static class IdentityModule
         // fewer iterations is re-hashed with these the next time its owner signs in.
         services.Configure<PasswordHasherOptions>(options => options.IterationCount = 210_000);
 
+        // Jwt:ServiceAudience is checked by Banking.Web, which reads the same section to check tokens.
         services.AddOptions<AccessTokenOptions>()
             .Bind(configuration.GetSection(AccessTokenOptions.SectionName))
             .Validate(options => options.AccessTokenLifetime > TimeSpan.Zero, "Jwt:AccessTokenLifetime must be positive.")
+            .Validate(options => options.ServiceTokenLifetime > TimeSpan.Zero && options.ServiceTokenLifetime <= TimeSpan.FromHours(1), "Jwt:ServiceTokenLifetime must be positive and at most 1 hour.")
             .ValidateOnStart();
+
+        // The services that may ask for a token in their own name (6.3).
+        services.AddOptions<ServiceClientsOptions>()
+            .Configure(options => configuration.GetSection(ServiceClientsOptions.SectionName).Bind(options.Clients))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<ServiceClientsOptions>, ServiceClientsValidation>();
+        services.AddSingleton<IServiceClients, ServiceClientRegistry>();
 
         services.AddOptions<RefreshTokenOptions>()
             .Bind(configuration.GetSection(RefreshTokenOptions.SectionName))

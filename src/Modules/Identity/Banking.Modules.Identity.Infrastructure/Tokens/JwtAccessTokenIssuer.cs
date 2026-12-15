@@ -17,6 +17,11 @@ internal sealed class JwtAccessTokenIssuer : IAccessTokenIssuer
     // The claim name Banking.Web validates roles with (JwtAuthentication.RoleClaim).
     private const string RoleClaim = "role";
 
+    // The claim names Banking.Web checks service tokens with (ServiceAuthentication).
+    private const string ClientIdClaim = "client_id";
+
+    private const string ScopeClaim = "scope";
+
     private readonly AccessTokenOptions _options;
     private readonly TimeProvider _time;
     private readonly SigningCredentials _credentials;
@@ -71,5 +76,33 @@ internal sealed class JwtAccessTokenIssuer : IAccessTokenIssuer
         });
 
         return new AccessToken(token, expiresAt);
+    }
+
+    /// <summary>
+    /// The claims RFC 9068 gives an access token issued to a client in its own name: <c>sub</c> and <c>client_id</c>
+    /// are both the client, <c>scope</c> is one space-separated string. No role: a role describes a person at the bank.
+    /// </summary>
+    public ServiceAccessToken IssueForService(string clientId, IReadOnlyList<string> scopes)
+    {
+        var now = DateTimeOffset.FromUnixTimeSeconds(_time.GetUtcNow().ToUnixTimeSeconds());
+
+        var token = _handler.CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = _options.Issuer,
+            Audience = _options.ServiceAudience,
+            IssuedAt = now.UtcDateTime,
+            NotBefore = now.UtcDateTime,
+            Expires = (now + _options.ServiceTokenLifetime).UtcDateTime,
+            SigningCredentials = _credentials,
+            Claims = new Dictionary<string, object>
+            {
+                [JwtRegisteredClaimNames.Sub] = clientId,
+                [ClientIdClaim] = clientId,
+                [JwtRegisteredClaimNames.Jti] = Guid.CreateVersion7().ToString(),
+                [ScopeClaim] = string.Join(' ', scopes),
+            },
+        });
+
+        return new ServiceAccessToken(token, _options.ServiceTokenLifetime);
     }
 }

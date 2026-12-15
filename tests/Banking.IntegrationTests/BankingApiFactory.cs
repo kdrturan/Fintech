@@ -3,8 +3,12 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using Banking.Modules.Notifications.Infrastructure.Recipients;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace Banking.IntegrationTests;
@@ -16,6 +20,7 @@ namespace Banking.IntegrationTests;
 /// counters under a Valkey key prefix of its own. Rate limits are off: tests send more requests in a second than a
 /// customer would; <see cref="RateLimitingTests"/> turns them on.
 /// Every client it creates is signed in as the class's own customer, unless it asks to be anonymous.
+/// Notifications reaches Identity through the in-memory server, with a client secret of its own.
 /// </summary>
 public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture rabbitMq, ValkeyFixture valkey, MailpitFixture mailpit) : WebApplicationFactory<Program>, IAsyncLifetime
 {
@@ -35,6 +40,14 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
     /// host derived with WithWebHostBuilder would get a key of its own, and the records it wrote would read as altered.
     /// </summary>
     public static string AuditChainKey { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
+    /// <summary>
+    /// The Notifications service's client secret in tests. It holds a plus, a slash and a colon on purpose: each must
+    /// survive the Basic header's form-url-encoding (RFC 6749 §2.3.1).
+    /// </summary>
+    public const string ServiceSecret = "test+secret/with:colon=0123456789abcdef0123456789";
+
+    public const string ServiceClientId = "notifications";
 
     private string? _accessToken;
 
@@ -149,7 +162,27 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
         using var rsa = RSA.Create(SigningKey);
         builder.UseSetting("Jwt:SigningKey", Convert.ToBase64String(rsa.ExportPkcs8PrivateKey()));
         builder.UseSetting("AuditChain:Key", AuditChainKey);
+
+        // Notifications asks the API itself for addresses, over HTTP, as it will once it runs apart (6.3, 6.4).
+        builder.UseSetting("ServiceClients:notifications:SecretHashes:0", HashOf(ServiceSecret));
+        builder.UseSetting("IdentityClient:BaseUrl", "http://localhost/");
+        builder.UseSetting("IdentityClient:AllowHttp", "true");
+        builder.UseSetting("IdentityClient:ClientSecret", ServiceSecret);
+        builder.ConfigureTestServices(services =>
+        {
+            foreach (var name in new[] { IdentityClientOptions.TokenClientName, IdentityClientOptions.DirectoryClientName })
+            {
+                services.AddHttpClient(name).ConfigurePrimaryHttpMessageHandler(InMemoryServer);
+            }
+        });
     }
+
+    /// <summary>A handler that sends to the in-memory server of whichever host asks: a derived host reaches itself, not this one.</summary>
+    public static HttpMessageHandler InMemoryServer(IServiceProvider services) =>
+        ((TestServer)services.GetRequiredService<IServer>()).CreateHandler();
+
+    /// <summary>What Identity is configured with in place of a client's secret.</summary>
+    public static string HashOf(string secret) => Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(secret)));
 
     private static RSAParameters CreateKey()
     {

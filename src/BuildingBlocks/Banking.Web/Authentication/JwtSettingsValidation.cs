@@ -19,6 +19,15 @@ internal sealed class JwtSettingsValidation : IValidateOptions<JwtSettings>
             failures.Add("Jwt:Issuer and Jwt:Audience must be configured.");
         }
 
+        if (string.IsNullOrWhiteSpace(options.ServiceAudience))
+        {
+            failures.Add("Jwt:ServiceAudience must be configured: the audience of the tokens services get in their own name.");
+        }
+        else if (string.Equals(options.ServiceAudience, options.Audience, StringComparison.Ordinal))
+        {
+            failures.Add("Jwt:ServiceAudience must differ from Jwt:Audience, or a service's token would pass for a user's.");
+        }
+
         var signs = !string.IsNullOrWhiteSpace(options.SigningKey);
         var reads = options.JwksUrl is not null;
 

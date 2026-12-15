@@ -12,6 +12,11 @@
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
   </ItemGroup>
 
+  <!-- Asks Identity for addresses over HTTP, in the service's own name (6.3). -->
+  <ItemGroup Label="Recipients">
+    <PackageReference Include="Microsoft.Extensions.Http" />
+  </ItemGroup>
+
   <!-- Other modules' contracts only: everything this module knows, it learns from their events. See docs/adr/0003. -->
   <ItemGroup>
     <ProjectReference Include="..\Banking.Modules.Notifications.Application\Banking.Modules.Notifications.Application.csproj" />

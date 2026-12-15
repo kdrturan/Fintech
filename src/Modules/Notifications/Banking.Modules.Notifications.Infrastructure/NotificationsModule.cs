@@ -5,9 +5,11 @@ using Banking.Modules.Notifications.Application.Abstractions;
 using Banking.Modules.Notifications.Infrastructure.Delivery;
 using Banking.Modules.Notifications.Infrastructure.Messaging;
 using Banking.Modules.Notifications.Infrastructure.Persistence;
+using Banking.Modules.Notifications.Infrastructure.Recipients;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Banking.Modules.Notifications.Infrastructure;
 
@@ -57,10 +59,41 @@ public static class NotificationsModule
             .ValidateOnStart();
 
         services.AddSingleton<NotificationMetrics>();
-        services.AddSingleton<IRecipientDirectory, PlaceholderRecipientDirectory>();
+        services.AddIdentityRecipients(configuration);
         services.AddScoped<INotificationSender, SmtpNotificationSender>();
         services.AddScoped<NotificationDelivery>();
         services.AddHostedService<NotificationDeliveryService>();
+    }
+
+    /// <summary>
+    /// Addresses come from Identity, over HTTP even in the monolith, with a token of this module's own (6.3). Moving the
+    /// module out (6.4) then changes <c>IdentityClient:BaseUrl</c> and nothing else.
+    /// </summary>
+    private static void AddIdentityRecipients(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<IdentityClientOptions>()
+            .Bind(configuration.GetSection(IdentityClientOptions.SectionName))
+            .Validate(identity => identity.HasUsableBaseUrl(), "IdentityClient:BaseUrl must be an absolute https URL; http only with IdentityClient:AllowHttp, between services on a private network.")
+            .Validate(identity => !string.IsNullOrWhiteSpace(identity.ClientId), "IdentityClient:ClientId must name this service as Identity knows it.")
+            .Validate(identity => identity.ClientSecret.Length >= IdentityClientOptions.MinimumSecretLength, $"IdentityClient:ClientSecret must be the service's secret, at least {IdentityClientOptions.MinimumSecretLength} characters. See the README.")
+            .Validate(identity => identity.Timeout > TimeSpan.Zero && identity.Timeout <= TimeSpan.FromSeconds(30), "IdentityClient:Timeout must be positive and at most 30 seconds.")
+            .ValidateOnStart();
+
+        services.AddHttpClient(IdentityClientOptions.TokenClientName, ConfigureIdentityClient);
+        services.AddSingleton<ServiceTokenSource>();
+        services.AddTransient<ServiceTokenHandler>();
+        services.AddHttpClient<IRecipientDirectory, IdentityRecipientDirectory>(IdentityClientOptions.DirectoryClientName, ConfigureIdentityClient)
+            .AddHttpMessageHandler<ServiceTokenHandler>();
+    }
+
+    private static void ConfigureIdentityClient(IServiceProvider services, HttpClient http)
+    {
+        var identity = services.GetRequiredService<IOptions<IdentityClientOptions>>().Value;
+
+        // With a slash at the end, a base URL with a path keeps it: relative paths are added to it, not put in its place.
+        var url = identity.BaseUrl!.AbsoluteUri;
+        http.BaseAddress = new Uri(url.EndsWith('/') ? url : url + "/");
+        http.Timeout = identity.Timeout;
     }
 
     /// <summary>Applies pending migrations. Only tests call this; see <c>LedgerModule.MigrateLedgerDatabaseAsync</c>.</summary>

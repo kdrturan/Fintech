@@ -20,23 +20,31 @@ namespace Banking.IntegrationTests;
 /// <summary>
 /// Sending notifications after they are stored (6.2), to a real mail server (Mailpit). The background loop is off;
 /// <see cref="RunAsync"/> runs one round of it. What a healthy server never does comes from <see cref="ScriptedSmtpServer"/>.
+/// Except in the first test, addresses come from a stand-in directory (<see cref="_delivery"/>), so notifications can be
+/// stored for users nobody registered; asking Identity for them is <see cref="RecipientDirectoryTests"/>.
 /// </summary>
 public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixture mailpit, PostgresFixture postgres)
     : IClassFixture<BankingApiFactory>, IAsyncLifetime
 {
     private const string GoneAddress = "ayse.yilmaz@gone.example";
 
+    /// <summary>The class's API with addresses made of the user's id: <c>{id}@customers.banking.invalid</c>, which Mailpit takes.</summary>
+    private readonly WebApplicationFactory<Program> _delivery = api.WithWebHostBuilder(builder =>
+        builder.ConfigureTestServices(services => services.AddSingleton<IRecipientDirectory>(new Recipients(Guid.Empty))));
+
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     /// <summary>Each test starts with nothing waiting: a round takes whatever waits, also what another test left.</summary>
     public async ValueTask InitializeAsync() => await SqlAsync("DELETE FROM notifications.notifications");
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public async ValueTask DisposeAsync() => await _delivery.DisposeAsync();
 
     [Fact]
-    public async Task An_event_is_stored_first_and_sent_by_the_next_round_once()
+    public async Task An_event_is_stored_first_and_sent_by_the_next_round_once_to_the_address_identity_has()
     {
-        var user = Guid.CreateVersion7();
+        // A real customer: the class's API asks itself for the address, over HTTP, as Notifications will from afar.
+        var address = $"ayse.{Guid.NewGuid():N}@{MailpitFixture.TakenDomain}";
+        var (user, _) = await api.RegisterAndSignInAsync(address);
         var account = Guid.CreateVersion7();
         var payload = $$"""{"accountId":"{{account}}","ownerId":"{{user}}","amount":250,"currency":"TRY"}""";
         await using (var scope = api.Services.CreateAsyncScope())
@@ -48,13 +56,13 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
         // Handled and committed, and nothing has been sent: the handler only stores.
         var stored = await OnlyRowOfAsync(user);
         stored.DeliveredAt.ShouldBeNull();
-        (await mailpit.SentToAsync(user)).ShouldBeEmpty();
+        (await mailpit.SentToAsync(address)).ShouldBeEmpty();
 
         (await RunAsync(api)).ShouldBe(1);
 
-        var mail = (await mailpit.SentToAsync(user)).ShouldHaveSingleItem();
+        var mail = (await mailpit.SentToAsync(address)).ShouldHaveSingleItem();
         mail.From.Address.ShouldBe("no-reply@banking.example");
-        mail.To.ShouldHaveSingleItem().Address.ShouldBe($"{user:N}@customers.banking.invalid");
+        mail.To.ShouldHaveSingleItem().Address.ShouldBe(address);
         mail.Subject.ShouldBe("Hesabınıza para geldi");
         mail.Text.Trim().ShouldBe($"{Notification.Mask(account)} ile biten hesabınıza 250,00 TRY geldi.");
         mail.MessageID.ShouldBe($"{stored.Id:N}@banking.example");
@@ -63,7 +71,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
         sent.DeliveryAttempts.ShouldBe(0);
 
         (await RunAsync(api)).ShouldBe(0);
-        (await mailpit.SentToAsync(user)).Count.ShouldBe(1);
+        (await mailpit.SentToAsync(address)).Count.ShouldBe(1);
     }
 
     [Fact]
@@ -115,7 +123,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
         }
 
         // The address works again, but nobody has said so: it stays aside.
-        (await RunAsync(api)).ShouldBe(0);
+        (await RunAsync(_delivery)).ShouldBe(0);
 
         using var output = new StringWriter();
         Func<string, string?> settings = name => name == "ConnectionStrings__Banking" ? api.ConnectionString : null;
@@ -124,19 +132,19 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
         output.ToString().ShouldContain("0 notification(s) given back");
         output.ToString().ShouldContain("1 notification(s) given back");
 
-        (await RunAsync(api)).ShouldBe(1);
+        (await RunAsync(_delivery)).ShouldBe(1);
         (await mailpit.SentToAsync(gone.UserId)).ShouldHaveSingleItem();
 
         // A delivered one is never given back: that would send it again.
         (await OpsCommands.RunAsync(["notifications", "release"], settings, output, Cancellation)).ShouldBe(0);
-        (await RunAsync(api)).ShouldBe(0);
+        (await RunAsync(_delivery)).ShouldBe(0);
     }
 
     [Fact]
     public async Task While_the_mail_server_is_down_nothing_is_counted_and_everything_goes_out_afterwards()
     {
         var waiting = new[] { await StoreAsync(), await StoreAsync() };
-        await using (var offline = api.WithWebHostBuilder(builder => builder.UseSetting("Smtp:Host", "127.0.0.1").UseSetting("Smtp:Port", "1")))
+        await using (var offline = _delivery.WithWebHostBuilder(builder => builder.UseSetting("Smtp:Host", "127.0.0.1").UseSetting("Smtp:Port", "1")))
         {
             for (var round = 0; round < 6; round++)
             {
@@ -150,7 +158,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
             (row.DeliveryAttempts, row.DeliveryError, row.NextDeliveryAt).ShouldBe((0, null, null));
         }
 
-        (await RunAsync(api)).ShouldBe(2);
+        (await RunAsync(_delivery)).ShouldBe(2);
         foreach (var notification in waiting)
         {
             (await mailpit.SentToAsync(notification.UserId)).ShouldHaveSingleItem();
@@ -220,7 +228,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
         }
 
         (await OnlyRowOfAsync(second.UserId)).DeliveredAt.ShouldBeNull();
-        (await RunAsync(api)).ShouldBe(1);
+        (await RunAsync(_delivery)).ShouldBe(1);
 
         // At least once: the second was sent twice, recognisably the same. The first, already marked, was not repeated.
         var mails = await mailpit.SentToAsync(second.UserId);
@@ -250,7 +258,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
             notifications.Add(await StoreAsync());
         }
 
-        var taken = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => RunAsync(api)));
+        var taken = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => RunAsync(_delivery)));
 
         taken.Sum().ShouldBe(30);
         foreach (var notification in notifications)
@@ -378,7 +386,7 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
     }
 
     private WebApplicationFactory<Program> WithServer(ScriptedSmtpServer server, Action<IWebHostBuilder>? more = null) =>
-        api.WithWebHostBuilder(builder =>
+        _delivery.WithWebHostBuilder(builder =>
         {
             builder.UseSetting("Smtp:Host", "127.0.0.1");
             builder.UseSetting("Smtp:Port", server.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -388,14 +396,14 @@ public sealed class NotificationDeliveryTests(BankingApiFactory api, MailpitFixt
 
     /// <summary>One user's address is one Mailpit refuses; everyone else's is taken.</summary>
     private WebApplicationFactory<Program> WithRecipients(Guid goneUser, Action<IWebHostBuilder>? more = null) =>
-        api.WithWebHostBuilder(builder =>
+        _delivery.WithWebHostBuilder(builder =>
         {
             builder.ConfigureTestServices(services => services.AddSingleton<IRecipientDirectory>(new Recipients(goneUser)));
             more?.Invoke(builder);
         });
 
     private WebApplicationFactory<Program> WithSender(Func<INotificationSender, INotificationSender> wrap) =>
-        api.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        _delivery.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             var registered = services.Last(service => service.ServiceType == typeof(INotificationSender)).ImplementationType!;
             services.AddScoped(registered);
