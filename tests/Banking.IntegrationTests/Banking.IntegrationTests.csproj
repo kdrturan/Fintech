@@ -2,9 +2,10 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Banking.Api\Banking.Api.csproj" />
 
-    <!-- Aliased: both hosts have a global class named Program. Program is the API; the service's is reached through
-         NotificationsServiceFactory. -->
+    <!-- Aliased: every host has a global class named Program. Program is the API; the others are reached through
+         NotificationsServiceFactory and GatewayFactory. -->
     <ProjectReference Include="..\..\src\Services\Notifications\Banking.Notifications.Service\Banking.Notifications.Service.csproj" Aliases="NotificationsService" />
+    <ProjectReference Include="..\..\src\Gateway\Banking.Gateway\Banking.Gateway.csproj" Aliases="Gateway" />
     <ProjectReference Include="..\..\tools\Banking.Ops\Banking.Ops.csproj" />
   </ItemGroup>
 

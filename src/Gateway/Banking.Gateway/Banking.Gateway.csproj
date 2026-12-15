@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The one address customers know (6.5). It forwards requests and decides nothing about the bank: no module, no
+       database, no keys. Each service still checks every token itself. -->
+
+  <ItemGroup>
+    <PackageReference Include="Yarp.ReverseProxy" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\BuildingBlocks\Banking.Web\Banking.Web.csproj" />
+  </ItemGroup>
+
+</Project>

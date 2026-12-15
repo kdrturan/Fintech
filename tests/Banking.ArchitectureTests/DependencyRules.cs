@@ -44,6 +44,9 @@ internal static class DependencyRules
             to.Layer is Layer.SharedKernel or Layer.Web or Layer.Messaging or Layer.Contracts
             || (to.Layer is Layer.Infrastructure or Layer.Presentation && from.Name == HostOf(to.Module)),
 
+        // Forwards requests and knows no module, not even its Contracts: what a path means is the service's business.
+        Layer.Gateway => to.Layer is Layer.SharedKernel or Layer.Web,
+
         _ => throw new ArgumentOutOfRangeException(nameof(from), from.Layer, "Unknown layer."),
     };
 

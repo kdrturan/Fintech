@@ -92,7 +92,7 @@ public static class RateLimiting
             await next(context);
         });
 
-    /// <summary>The address the request came from. Behind a proxy this would be the proxy's, unless forwarded headers are set up for that proxy alone.</summary>
+    /// <summary>The address the request came from: behind the gateway the customer's, if the gateway is one of the <see cref="Forwarding.TrustedProxies"/>, and the gateway's own otherwise.</summary>
     public static string AddressOf(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);

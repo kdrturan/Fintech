@@ -48,6 +48,8 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
 
     private string? _tellerToken;
 
+    private bool _listens;
+
     public string ConnectionString { get; private set; } = string.Empty;
 
     /// <summary>The same database as the owner of its tables, for tests that break things on purpose (<see cref="AsOwnerAsync"/>).</summary>
@@ -69,6 +71,21 @@ public sealed class BankingApiFactory(PostgresFixture postgres, RabbitMqFixture 
         (CustomerId, _accessToken) = await RegisterAndSignInAsync(NewEmail());
         _tellerToken = await SignInAsync(TellerEmail);
     }
+
+    /// <summary>
+    /// Listens on a port of its own instead of in memory, for tests of what happens between processes. Before
+    /// <see cref="InitializeAsync"/>.
+    /// </summary>
+    public void ListenOnAPort()
+    {
+        UseKestrel(0);
+        _listens = true;
+    }
+
+    /// <summary>Where another host in the test reaches this one, through <see cref="CreateHandler"/>.</summary>
+    public Uri Address => _listens ? ClientOptions.BaseAddress : new Uri("http://localhost/");
+
+    public HttpMessageHandler CreateHandler() => _listens ? new SocketsHttpHandler() : Server.CreateHandler();
 
     /// <summary>The class's customer, with a teller at hand for paying cash in.</summary>
     public BankingClient CreateBankingClient() => new(CreateClient(), CreateTellerClient());

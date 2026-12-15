@@ -10,6 +10,7 @@ public sealed class DependencyRulesTests
         Solution.Components.Select(component => component.Name).ShouldContain("Banking.Modules.Ledger.Domain");
         Solution.Components.Select(component => component.Name).ShouldContain("Banking.Api");
         Solution.Components.Select(component => component.Name).ShouldContain("Banking.Notifications.Service");
+        Solution.Components.Select(component => component.Name).ShouldContain("Banking.Gateway");
     }
 
     [Fact]
@@ -24,6 +25,15 @@ public sealed class DependencyRulesTests
         DependencyRules.IsAllowed(service, notifications).ShouldBeTrue();
         DependencyRules.IsAllowed(api, notifications).ShouldBeFalse();
         DependencyRules.IsAllowed(service, ledger).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void The_gateway_knows_no_module()
+    {
+        var gateway = Solution.Find("Banking.Gateway");
+
+        Solution.Components.Where(component => component.Module is not null)
+            .ShouldAllBe(component => !DependencyRules.IsAllowed(gateway, component));
     }
 
     [Theory]

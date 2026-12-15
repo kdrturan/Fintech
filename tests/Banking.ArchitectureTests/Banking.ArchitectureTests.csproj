@@ -4,6 +4,7 @@
     <ProjectReference Include="..\..\src\BuildingBlocks\Banking.Messaging\Banking.Messaging.csproj" />
     <ProjectReference Include="..\..\src\BuildingBlocks\Banking.SharedKernel\Banking.SharedKernel.csproj" />
     <ProjectReference Include="..\..\src\BuildingBlocks\Banking.Web\Banking.Web.csproj" />
+    <ProjectReference Include="..\..\src\Gateway\Banking.Gateway\Banking.Gateway.csproj" />
     <ProjectReference Include="..\..\src\Modules\Audit\Banking.Modules.Audit.Domain\Banking.Modules.Audit.Domain.csproj" />
     <ProjectReference Include="..\..\src\Modules\Audit\Banking.Modules.Audit.Infrastructure\Banking.Modules.Audit.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Modules\Identity\Banking.Modules.Identity.Application\Banking.Modules.Identity.Application.csproj" />

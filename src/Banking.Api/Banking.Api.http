@@ -1,4 +1,5 @@
-@host = http://localhost:5104
+# The gateway, as customers reach the bank. The API itself listens on 5104, the Notifications service on 5105.
+@host = http://localhost:5100
 
 ### Health (no token needed)
 GET {{host}}/health

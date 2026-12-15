@@ -13,6 +13,7 @@ internal enum Layer
     Presentation,
     Contracts,
     Host,
+    Gateway,
 }
 
 /// <summary>
@@ -38,6 +39,7 @@ internal sealed record Component(string Name, string? Module, Layer Layer, IRead
             ["Banking", "SharedKernel"] => new(name, null, Layer.SharedKernel, dependencies),
             ["Banking", "Web"] => new(name, null, Layer.Web, dependencies),
             ["Banking", "Messaging"] => new(name, null, Layer.Messaging, dependencies),
+            ["Banking", "Gateway"] => new(name, null, Layer.Gateway, dependencies),
             ["Banking", "Api"] => new(name, null, Layer.Host, dependencies),
             ["Banking", var module, "Service"] => new(name, module, Layer.Host, dependencies),
             _ => throw new InvalidOperationException(

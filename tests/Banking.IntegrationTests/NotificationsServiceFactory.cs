@@ -81,12 +81,12 @@ public sealed class NotificationsServiceFactory(PostgresFixture postgres, Rabbit
         builder.UseSetting("Smtp:Security", "None");
 
         // No signing key: the service checks tokens with the keys the bank publishes.
-        builder.UseSetting("Jwt:JwksUrl", "http://localhost/.well-known/jwks.json");
+        builder.UseSetting("Jwt:JwksUrl", new Uri(Bank.Address, ".well-known/jwks.json").ToString());
         builder.UseSetting("Jwt:AllowHttpJwks", "true");
-        builder.UseSetting("IdentityClient:BaseUrl", "http://localhost/");
+        builder.UseSetting("IdentityClient:BaseUrl", Bank.Address.ToString());
         builder.UseSetting("IdentityClient:AllowHttp", "true");
         builder.UseSetting("IdentityClient:ClientSecret", BankingApiFactory.ServiceSecret);
-        SendToIdentityThrough(builder, () => Bank.Server.CreateHandler());
+        SendToIdentityThrough(builder, Bank.CreateHandler);
     }
 
     private static async Task ExecuteAsync(string connectionString, string sql)

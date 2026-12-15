@@ -4,15 +4,23 @@
 
 A digital banking and wallet backend built with .NET 10, PostgreSQL and RabbitMQ, focused on the problems that make financial systems hard: **atomic money movement, a double-entry ledger, concurrency, idempotency, and reliable messaging.**
 
-> Status: phase 5 of the [roadmap](docs/roadmap.md) is done: the bank can be run. It reports its health, logs, traces and metrics over OTLP, with personal data masked; it limits callers, connects to its database as a role that only works with rows, removes what has outlived its use, sets aside what keeps failing, and reconciles its ledger every night. Every change announces itself through an outbox and RabbitMQ, customers are told about their money, and a hash-chained audit log records who did what (phase 4). Customers reach only what is theirs (phase 3); money moves safely under concurrent requests, retries and crashes (phase 2). Phase 6 (extraction) is under way: Notifications runs as a service of its own, with its own database.
+> Status: phase 5 of the [roadmap](docs/roadmap.md) is done: the bank can be run. It reports its health, logs, traces and metrics over OTLP, with personal data masked; it limits callers, connects to its database as a role that only works with rows, removes what has outlived its use, sets aside what keeps failing, and reconciles its ledger every night. Every change announces itself through an outbox and RabbitMQ, customers are told about their money, and a hash-chained audit log records who did what (phase 4). Customers reach only what is theirs (phase 3); money moves safely under concurrent requests, retries and crashes (phase 2). Phase 6 (extraction) is under way: Notifications runs as a service of its own, with its own database, and a gateway puts both behind one address.
 
 ## Architecture
 
 A **modular monolith** and one service taken out of it. The monolith is one deployable application whose modules are isolated as if they were services: each has its own PostgreSQL schema and talks to other modules only through a `Contracts` project. That is what let **Notifications** leave in phase 6: it already learned everything from events, so only its host and its database changed.
 
 ```
-                  +-------------------+
-   HTTP  -------> |    Banking.Api    |  composition root
+   customers
+       | HTTP
+       v
+  +-----------------+   /notifications       +--------------------------------+
+  | Banking.Gateway | ---------------------> | Banking.Notifications.Service  |
+  +--------+--------+                        +--------------------------------+
+           |  /auth  /me  /accounts  /transfers
+           |
+           |      +-------------------+
+           +----> |    Banking.Api    |  composition root
                   +---------+---------+
                             |
          +------------------+------------------+
@@ -80,11 +88,13 @@ Module boundaries are enforced by [architecture tests](tests/Banking.Architectur
 ```
 src/
   Banking.Api/                    the monolith: host and composition root of every module but Notifications
+  Gateway/
+    Banking.Gateway/              the one address customers know: forwards to the two hosts
   Services/
     Notifications/                Banking.Notifications.Service: host of the Notifications module
   BuildingBlocks/
     Banking.SharedKernel/         Money, Currency, Result, Error
-    Banking.Web/                  problem details, JWT validation, Idempotency-Key filter and store, health checks, logging, traces and metrics, rate limits
+    Banking.Web/                  problem details, JWT validation, Idempotency-Key filter and store, health checks, logging, traces and metrics, rate limits, trusted proxies
     Banking.Messaging/            outbox and relay, inbox and consumers, RabbitMQ topology
   Modules/
     Identity/                     Domain / Application / Infrastructure / Contracts / Presentation
@@ -100,7 +110,7 @@ db/
 tests/
   Banking.UnitTests/              domain rules, no database
   Banking.ArchitectureTests/      dependency rules between modules and layers
-  Banking.IntegrationTests/       the real API and service on a real PostgreSQL and RabbitMQ through Testcontainers
+  Banking.IntegrationTests/       the real API, service and gateway on a real PostgreSQL and RabbitMQ through Testcontainers
 docs/
   adr/                            architecture decision records
   move-notifications.md           how a running bank hands Notifications over to the service
@@ -158,15 +168,16 @@ dotnet user-secrets set "SeedTeller:Email" "teller@example.com" --project src/Ba
 dotnet user-secrets set "SeedTeller:Password" "<12+ characters: upper, lower, digit and symbol>" --project src/Banking.Api
 dotnet run --project src/Banking.Api
 dotnet run --project src/Services/Notifications/Banking.Notifications.Service   # in a second terminal
+dotnet run --project src/Gateway/Banking.Gateway                               # in a third
 ```
 
-The API listens on `http://localhost:5104`, the Notifications service on `http://localhost:5105`; a gateway in front of both comes next in phase 6. They may start in any order and run without each other, with one exception: the service's queue exists only after its first start, and events published before that are kept in `banking.events.unrouted` and told to nobody. So on a new installation start the service once before customers come.
+Customers use the gateway, `http://localhost:5100`. Behind it the API listens on `http://localhost:5104` and the Notifications service on `http://localhost:5105`. They may start in any order and run without each other, with one exception: the service's queue exists only after its first start, and events published before that are kept in `banking.events.unrouted` and told to nobody. So on a new installation start the service once before customers come.
 
-Both answer the same health checks. Liveness: `GET /health` or `/health/live` (no dependencies). Readiness: `GET /health/ready` (503 without PostgreSQL; `Degraded` but still 200 without RabbitMQ or Valkey, since most requests do not need them; [ADR 0028](docs/adr/0028-health-liveness-and-readiness.md)). The Notifications service is also not ready until it has read the API's public keys once: without them it would answer valid tokens with 401. After that it keeps them, and goes on answering while the API is down.
+All three answer the same health checks, each for itself: the gateway does not forward them, and is ready as soon as it runs, since one service being down is no reason to close the other. Liveness: `GET /health` or `/health/live` (no dependencies). Readiness: `GET /health/ready` (503 without PostgreSQL; `Degraded` but still 200 without RabbitMQ or Valkey, since most requests do not need them; [ADR 0028](docs/adr/0028-health-liveness-and-readiness.md)). The Notifications service is also not ready until it has read the API's public keys once: without them it would answer valid tokens with 401. After that it keeps them, and goes on answering while the API is down.
 
 Logs go to the console (readable lines in Development, one JSON object per line elsewhere) and, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, over OTLP as well. `dotnet run` sets it to the Aspire Dashboard of `docker compose` (`launchSettings.json`): open `http://localhost:18888` and look under Structured logs. Each request is one event with its route, status, duration, user id and trace id; e-mail addresses are masked and secrets removed before any log leaves the process. Levels are set under `Serilog:MinimumLevel` in `appsettings.json` ([ADR 0029](docs/adr/0029-logs-through-serilog-masked-and-sent-over-otlp.md)).
 
-Traces and metrics go the same way, with the OpenTelemetry SDK, under the same service name (`banking-api` or `banking-notifications`): look under Traces and Metrics. A trace follows an event across the outbox and the broker: the outbox row keeps the request's `traceparent`, the relay publishes as its child and puts its own span into the message's headers, and each consumer continues from there, so `POST /accounts`, the publishing a second later and the Audit consumer's work are one trace. Health probes are not traced, nor are database commands made for no request or message (the relays' polling) ([ADR 0030](docs/adr/0030-traces-across-the-outbox-and-the-broker.md)).
+Traces and metrics go the same way, with the OpenTelemetry SDK, under the same service name (`banking-gateway`, `banking-api` or `banking-notifications`): look under Traces and Metrics. A trace follows an event across the outbox and the broker: the outbox row keeps the request's `traceparent`, the relay publishes as its child and puts its own span into the message's headers, and each consumer continues from there, so `POST /accounts` at the gateway and in the API, the publishing a second later and the Audit consumer's work are one trace. Health probes are not traced, nor are database commands made for no request or message (the relays' polling) ([ADR 0030](docs/adr/0030-traces-across-the-outbox-and-the-broker.md)).
 
 Besides what ASP.NET Core, Npgsql and the runtime measure, the bank has metrics of its own, all under `Banking.*` ([ADR 0031](docs/adr/0031-what-the-bank-measures.md)):
 
@@ -195,6 +206,17 @@ In development every e-mail ends in Mailpit, which delivers none: read them at `
 
 The address is asked from Identity right before each e-mail goes out (`GET /internal/users/{id}/contact`), with the Notifications service's own token, and kept nowhere else: events carry no address, because the audit log keeps every event for good. A changed address is used from the next e-mail on. While Identity cannot be reached, refuses the service or answers with an error, nothing is counted and every e-mail waits, as during a mail server outage; a user Identity does not know (404) counts an attempt and is set aside after the last one.
 
+### Gateway
+
+`Banking.Gateway` is an ASP.NET Core application around [YARP](https://learn.microsoft.com/aspnet/core/fundamentals/servers/yarp/yarp-overview). It forwards requests and decides nothing about the bank: it has no database and no keys, and each service still checks every token itself.
+
+- **What is public is a list in code** (`GatewayRoutes`): `/auth`, `/me`, `/accounts`, `/transfers`, `/notifications`. Everything else is a 404 there: `/internal`, the key set, the health checks, and whatever a service adds next. A test compares the list with the endpoints both services have, so a new one needs a decision.
+- **Traces start at the gateway.** A `traceparent`, `tracestate` or `baggage` from outside is dropped before anything reads it: a caller neither chooses the trace id in the bank's logs nor switches recording off.
+- **The customer's address reaches the services** in `X-Forwarded-For`, with the scheme and the host in `-Proto` and `-Host`; what the caller sent under these names is replaced. The services believe them only from `TrustedProxies:Addresses` and `TrustedProxies:Networks` (CIDR), and without any they ignore them: every customer then counts as one address in the rate limits. The gateway has the same setting, for a load balancer in front of it.
+- **It asks once.** A service that cannot be reached gives a 502, one that stays silent for 30 seconds (`Upstreams:Timeout`) a 504. The gateway does not know whether the money moved, so it never sends a request again; the customer can, with the same Idempotency-Key.
+
+`Upstreams:Bank` and `Upstreams:Notifications` say where the services are; plain http needs `Upstreams:AllowHttp`. Only the gateway should be reachable from the internet.
+
 ### Signing keys
 
 Access tokens are signed with `Jwt:SigningKey`. Each token names its key in the `kid` header: the key's RFC 7638 thumbprint, a hash of its public half, so no id is configured by hand. The public halves are published at `GET /.well-known/jwks.json`, and a service that only checks tokens, such as Notifications, is given `Jwt:JwksUrl` instead of a key: it can check a token, never make one. Over plain http only with `Jwt:AllowHttpJwks`, between services on a private network.
@@ -221,7 +243,7 @@ Identity knows its clients from configuration: `ServiceClients:{client id}:Scope
 
 A service token is made for `Jwt:ServiceAudience` (`banking-internal`), a user's for `Jwt:Audience` (`banking-api`), and each is checked by a scheme of its own: a service token is refused on every customer endpoint, and a user's token, even the user's own, on every `/internal` endpoint. An endpoint opens itself to services with `[ServiceScope("...")]`; a service token without that scope gets 403. The two audiences must differ, or the API does not start.
 
-`/internal` is meant for the bank's own services and will not be forwarded by the gateway (phase 6). The address lookup is not rate limited, since Notifications asks once for every e-mail; the token endpoint is, like everything else.
+`/internal` is for the bank's own services, which call it directly; the gateway does not forward it. The address lookup is not rate limited, since Notifications asks once for every e-mail; the token endpoint is, like everything else.
 
 ### Retention
 
@@ -294,7 +316,7 @@ Every endpoint needs `Authorization: Bearer <access token>` except register, log
 | `POST /auth/refresh` | Exchanges a refresh token for a new pair; a reused one ends the session | |
 | `POST /auth/logout` | Ends the session of a refresh token | |
 | `GET /me` | Who the token belongs to | |
-| `GET /.well-known/jwks.json` | The public keys access tokens are signed with (JWKS), for services that check tokens | |
+| `GET /.well-known/jwks.json` | The public keys access tokens are signed with (JWKS), for services that check tokens. Not forwarded by the gateway | |
 | `POST /accounts` | Opens an account in a currency (customers) | required |
 | `GET /accounts` | Lists the caller's own accounts | |
 | `GET /accounts/{id}` | Returns the account and its balance (its owner) | |
@@ -302,9 +324,9 @@ Every endpoint needs `Authorization: Bearer <access token>` except register, log
 | `POST /accounts/{id}/deposits` | Pays cash in (tellers only) | required |
 | `POST /transfers` | Moves money from the caller's own account; 201 `Completed` or 422 with `transferId` | required |
 | `GET /transfers/{id}` | Returns a transfer's status and failure reason (who requested it) | |
-| `GET /notifications` | The caller's notifications, newest first, in pages: `limit`, `after`. On the Notifications service (port 5105) | |
+| `GET /notifications` | The caller's notifications, newest first, in pages: `limit`, `after` (the Notifications service) | |
 | `POST /internal/oauth/token` | A service's token, for its client id and secret (client credentials) | |
-| `GET /internal/users/{id}/contact` | A user's e-mail address (services with `identity.contact.read`) | |
+| `GET /internal/users/{id}/contact` | A user's e-mail address (services with `identity.contact.read`). Not forwarded by the gateway, like everything under `/internal` | |
 
 Errors are RFC 9457 problem details with a stable `errorCode` ([ADR 0013](docs/adr/0013-http-api-layer.md)).
 

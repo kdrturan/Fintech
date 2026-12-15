@@ -9,6 +9,7 @@ using Banking.Modules.Transfers.Presentation;
 using Banking.Web.Authentication;
 using Banking.Web.Cleanup;
 using Banking.Web.Errors;
+using Banking.Web.Forwarding;
 using Banking.Web.Health;
 using Banking.Web.Idempotency;
 using Banking.Web.Logging;
@@ -36,6 +37,9 @@ builder.Services.AddOpenApi();
 
 // Unexpected exceptions become a 500 problem response without internal details.
 builder.Services.AddBankingProblemDetails();
+
+// Requests come through the gateway (6.5); only its word on where they came from counts.
+builder.Services.AddBankingForwardedHeaders(builder.Configuration);
 
 // Bearer tokens issued by the Identity module. Every endpoint requires one unless it is [AllowAnonymous].
 builder.Services.AddJwtAuthentication(builder.Configuration);
@@ -81,6 +85,9 @@ builder.Services.AddBankingCleanup(builder.Configuration);
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
+// Before everything: behind the gateway, the caller's address, scheme and host are in the headers it sends.
+app.UseForwardedHeaders();
+
 // First: one log event per request, timing everything after it.
 app.UseBankingRequestLogging();
 app.UseExceptionHandler();

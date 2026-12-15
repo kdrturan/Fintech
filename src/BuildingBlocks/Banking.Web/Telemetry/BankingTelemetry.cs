@@ -14,7 +14,7 @@ namespace Banking.Web.Telemetry;
 /// Traces and metrics with the OpenTelemetry SDK. Logs are not here: Serilog sends them (<see cref="BankingLogging"/>),
 /// to the same place, under the same service name, and every log event carries the trace id of the span it was written in.
 /// <list type="bullet">
-/// <item>Traces: every request, every database command made for one, and our own spans (the messaging's).</item>
+/// <item>Traces: every request, every database command and call to another service made for one, and our own spans (the messaging's).</item>
 /// <item>Metrics: what ASP.NET Core, the runtime and Npgsql measure already, and our own (transfers, outbox, consumers, audit).</item>
 /// <item>Exported over OTLP when <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> is set, as the logs are.</item>
 /// </list>
@@ -26,6 +26,12 @@ public static class BankingTelemetry
 
     /// <summary>The runtime's own metrics (GC, threads, exceptions), built into .NET 9 and later.</summary>
     public const string RuntimeMeter = "System.Runtime";
+
+    /// <summary>
+    /// Calls to other services, recorded by .NET itself. The span is the parent of the other service's own: without it a
+    /// trace through the gateway would have a hole between the two processes.
+    /// </summary>
+    public const string HttpClientSource = "System.Net.Http";
 
     /// <summary>
     /// Every activity source and meter of ours: Banking.Messaging, Banking.Transfers, Banking.Audit, and whatever a new
@@ -47,6 +53,7 @@ public static class BankingTelemetry
                 .SetSampler(new ParentBasedSampler(new KeepWorkNotLoneCommands()))
                 .AddAspNetCoreInstrumentation(options => options.Filter = context => !IsHealthProbe(context))
                 .AddSource(NpgsqlSource)
+                .AddSource(HttpClientSource)
                 .AddSource(OwnSources))
             .WithMetrics(metrics => metrics
                 .AddAspNetCoreInstrumentation()

@@ -4,6 +4,7 @@ using Banking.Modules.Notifications.Presentation;
 using Banking.Web.Authentication;
 using Banking.Web.Cleanup;
 using Banking.Web.Errors;
+using Banking.Web.Forwarding;
 using Banking.Web.Health;
 using Banking.Web.Logging;
 using Banking.Web.RateLimiting;
@@ -20,6 +21,7 @@ builder.AddBankingTelemetry(ServiceName);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddOpenApi();
 builder.Services.AddBankingProblemDetails();
+builder.Services.AddBankingForwardedHeaders(builder.Configuration);
 
 // Users' tokens, checked with the keys Identity publishes (Jwt:JwksUrl). This service holds no signing key, so it can
 // check a token and never make one.
@@ -49,6 +51,7 @@ builder.Services.AddBankingCleanup(builder.Configuration);
 var app = builder.Build();
 
 // The same pipeline as Banking.Api, in the same order; the reasons are written there.
+app.UseForwardedHeaders();
 app.UseBankingRequestLogging();
 app.UseExceptionHandler();
 app.UseStatusCodePages();

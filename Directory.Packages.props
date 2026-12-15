@@ -62,6 +62,11 @@
     <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
   </ItemGroup>
 
+  <ItemGroup Label="Gateway">
+    <!-- Microsoft's reverse proxy library: the gateway is an ASP.NET Core application around it. -->
+    <PackageVersion Include="Yarp.ReverseProxy" Version="2.3.0" />
+  </ItemGroup>
+
   <ItemGroup Label="Messaging">
     <PackageVersion Include="RabbitMQ.Client" Version="7.3.0" />
   </ItemGroup>
