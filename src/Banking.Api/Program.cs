@@ -8,6 +8,7 @@ using Banking.Modules.Transfers.Infrastructure;
 using Banking.Modules.Transfers.Presentation;
 using Banking.Web.Authentication;
 using Banking.Web.Cleanup;
+using Banking.Web.Configuration;
 using Banking.Web.Errors;
 using Banking.Web.Forwarding;
 using Banking.Web.Health;
@@ -17,6 +18,9 @@ using Banking.Web.RateLimiting;
 using Banking.Web.Telemetry;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// The passwords in this repository are for a developer's machine only.
+builder.RefuseLocalCredentials();
 
 // Add services to the container.
 
@@ -96,13 +100,6 @@ app.UseStatusCodePages();
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi().AllowAnonymous();
-}
-
-// Not in development: the redirect from http to https makes clients drop the Authorization header, so a correct
-// token would be answered with 401.
-if (!app.Environment.IsDevelopment())
-{
-    app.UseHttpsRedirection();
 }
 
 // Who is calling (the token), then whether they may (the endpoint's policy). The order matters.

@@ -43,7 +43,12 @@ app.UseStatusCodePages();
 
 if (!app.Environment.IsDevelopment())
 {
-    app.UseHttpsRedirection();
+    // Only here: the services behind the gateway have no door of their own to the internet. HSTS tells a browser that came
+    // once over https never to try http again. Not for the health checks: an orchestrator asks over plain http from
+    // inside, and would take a redirect for a failure. Not in development: there is no https there to send anybody to.
+    app.UseWhen(
+        context => !context.Request.Path.StartsWithSegments("/health", StringComparison.OrdinalIgnoreCase),
+        customers => customers.UseHsts().UseHttpsRedirection());
 }
 
 app.MapBankingHealthChecks();

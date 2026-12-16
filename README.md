@@ -4,7 +4,7 @@
 
 A digital banking and wallet backend built with .NET 10, PostgreSQL and RabbitMQ, focused on the problems that make financial systems hard: **atomic money movement, a double-entry ledger, concurrency, idempotency, and reliable messaging.**
 
-> Status: phase 5 of the [roadmap](docs/roadmap.md) is done: the bank can be run. It reports its health, logs, traces and metrics over OTLP, with personal data masked; it limits callers, connects to its database as a role that only works with rows, removes what has outlived its use, sets aside what keeps failing, and reconciles its ledger every night. Every change announces itself through an outbox and RabbitMQ, customers are told about their money, and a hash-chained audit log records who did what (phase 4). Customers reach only what is theirs (phase 3); money moves safely under concurrent requests, retries and crashes (phase 2). Phase 6 (extraction) is under way: Notifications runs as a service of its own, with its own database, and a gateway puts both behind one address.
+> Status: phase 5 of the [roadmap](docs/roadmap.md) is done: the bank can be run. It reports its health, logs, traces and metrics over OTLP, with personal data masked; it limits callers, connects to its database as a role that only works with rows, removes what has outlived its use, sets aside what keeps failing, and reconciles its ledger every night. Every change announces itself through an outbox and RabbitMQ, customers are told about their money, and a hash-chained audit log records who did what (phase 4). Customers reach only what is theirs (phase 3); money moves safely under concurrent requests, retries and crashes (phase 2). Phase 6 (extraction) is under way: Notifications runs as a service of its own, with its own database, a gateway puts both behind one address, and the whole bank runs in containers.
 
 ## Architecture
 
@@ -94,7 +94,7 @@ src/
     Notifications/                Banking.Notifications.Service: host of the Notifications module
   BuildingBlocks/
     Banking.SharedKernel/         Money, Currency, Result, Error
-    Banking.Web/                  problem details, JWT validation, Idempotency-Key filter and store, health checks, logging, traces and metrics, rate limits, trusted proxies
+    Banking.Web/                  problem details, JWT validation, Idempotency-Key filter and store, health checks, logging, traces and metrics, rate limits, trusted proxies, refusal of local passwords
     Banking.Messaging/            outbox and relay, inbox and consumers, RabbitMQ topology
   Modules/
     Identity/                     Domain / Application / Infrastructure / Contracts / Presentation
@@ -103,16 +103,20 @@ src/
     Notifications/                Domain / Application / Infrastructure / Presentation
     Audit/                        Domain / Infrastructure
 tools/
-  Banking.Ops/                    operator command line: send dead letters back, release refused outbox messages and unsent notifications
+  Banking.Ops/                    operator command line: migrate the databases, send dead letters back, release refused outbox messages and unsent notifications
 db/
   init/                           databases, roles and privileges, run once per server and database
   move-notifications.sh           copies the notifications schema out of the bank's database, once
+deploy/
+  compose.yml                     the whole bank in containers, with Production settings
+  new-env.ps1, smoke.ps1          make its secrets; try it as a customer
 tests/
   Banking.UnitTests/              domain rules, no database
   Banking.ArchitectureTests/      dependency rules between modules and layers
   Banking.IntegrationTests/       the real API, service and gateway on a real PostgreSQL and RabbitMQ through Testcontainers
 docs/
   adr/                            architecture decision records
+  deployment.md                   processes, order, secrets, TLS, backup
   move-notifications.md           how a running bank hands Notifications over to the service
   roadmap.md
 ```
@@ -137,21 +141,15 @@ The server has two databases, each with two roles ([db/init](db/init), [ADR 0033
 
 An application role may only work with rows (on `audit.records`, only add and read): it cannot drop, alter or truncate a table, nor switch the audit triggers off, whatever SQL it is made to run. Neither service's roles can connect to the other's database. `docker compose up` creates all of this on a **fresh** volume; for an existing one follow [docs/move-notifications.md](docs/move-notifications.md), or start over with `docker compose down -v`.
 
-Migrations are applied as an explicit step, never at startup ([ADR 0010](docs/adr/0010-persistence-with-ef-core.md)), and as the owner. One command per database context:
+Migrations are applied as an explicit step, never at startup ([ADR 0010](docs/adr/0010-persistence-with-ef-core.md)), and as the owner. `Banking.Ops` applies those of every module; the same command runs in a deployment, and makes the databases of the tests. In PowerShell:
 
-```bash
-OWNER="Host=localhost;Port=5432;Database=banking;Username=banking_owner;Password=banking_owner"
-dotnet ef database update --connection "$OWNER" --project src/BuildingBlocks/Banking.Web --startup-project src/Banking.Api --context IdempotencyDbContext
-dotnet ef database update --connection "$OWNER" --project src/Modules/Identity/Banking.Modules.Identity.Infrastructure --startup-project src/Banking.Api --context IdentityModuleDbContext
-dotnet ef database update --connection "$OWNER" --project src/Modules/Ledger/Banking.Modules.Ledger.Infrastructure --startup-project src/Banking.Api --context LedgerDbContext
-dotnet ef database update --connection "$OWNER" --project src/Modules/Transfers/Banking.Modules.Transfers.Infrastructure --startup-project src/Banking.Api --context TransfersDbContext
-dotnet ef database update --connection "$OWNER" --project src/Modules/Audit/Banking.Modules.Audit.Infrastructure --startup-project src/Banking.Api --context AuditDbContext
-
-NOTIFICATIONS_OWNER="Host=localhost;Port=5432;Database=banking_notifications;Username=notifications_owner;Password=notifications_owner"
-dotnet ef database update --connection "$NOTIFICATIONS_OWNER" --project src/Modules/Notifications/Banking.Modules.Notifications.Infrastructure --startup-project src/Services/Notifications/Banking.Notifications.Service --context NotificationsDbContext
+```powershell
+$env:ConnectionStrings__Banking = "Host=localhost;Port=5432;Database=banking;Username=banking_owner;Password=banking_owner"
+dotnet run --project tools/Banking.Ops -- database migrate bank
+$env:ConnectionStrings__Notifications = "Host=localhost;Port=5432;Database=banking_notifications;Username=notifications_owner;Password=notifications_owner"
+dotnet run --project tools/Banking.Ops -- database migrate notifications
+Remove-Item Env:ConnectionStrings__Banking, Env:ConnectionStrings__Notifications   # or applications started here would connect as the owner
 ```
-
-In PowerShell, set both with a leading `$` (`$OWNER = "Host=..."`) and pass them as `--connection $OWNER`.
 
 Four secrets never go into the repository: a MediatR license key (free Community license, [ADR 0015](docs/adr/0015-use-mediatr.md)), the RSA key that signs access tokens, the key of the audit hash chain, and the Notifications service's client secret (see [Service identity](#service-identity)). The API refuses to start without the signing key and the audit key, the Notifications service without its client secret. Generate them in PowerShell and store them with user-secrets, each with the process that needs it: the API gets only the hash of the client secret, the service the secret itself, and the signing key never leaves the API. `SeedTeller` is optional: the API creates that teller when it starts, and without one nobody can pay cash in.
 
@@ -172,6 +170,20 @@ dotnet run --project src/Gateway/Banking.Gateway                               #
 ```
 
 Customers use the gateway, `http://localhost:5100`. Behind it the API listens on `http://localhost:5104` and the Notifications service on `http://localhost:5105`. They may start in any order and run without each other, with one exception: the service's queue exists only after its first start, and events published before that are kept in `banking.events.unrouted` and told to nobody. So on a new installation start the service once before customers come.
+
+### In containers
+
+Each process has a Dockerfile next to its project: built with the SDK, shipped with the runtime only, run as a user without rights. [deploy/compose.yml](deploy/compose.yml) starts all of them as they would run in production, beside local development and without touching it:
+
+```powershell
+pwsh deploy/new-env.ps1                                     # once: makes deploy/.env with fresh secrets
+docker compose -f deploy/compose.yml up -d --build --wait
+pwsh deploy/smoke.ps1                                       # registers, pays in, waits for the e-mail
+```
+
+Only the gateway can be reached, on `http://localhost:8080`. The databases are migrated by a container of their own before the applications start. Outside Development an application refuses to start with a password from this repository. CI builds the images and runs the same three commands. Everything else (order, secrets, TLS, backup, replacing a key) is in [docs/deployment.md](docs/deployment.md).
+
+### Health, logs, traces and metrics
 
 All three answer the same health checks, each for itself: the gateway does not forward them, and is ready as soon as it runs, since one service being down is no reason to close the other. Liveness: `GET /health` or `/health/live` (no dependencies). Readiness: `GET /health/ready` (503 without PostgreSQL; `Degraded` but still 200 without RabbitMQ or Valkey, since most requests do not need them; [ADR 0028](docs/adr/0028-health-liveness-and-readiness.md)). The Notifications service is also not ready until it has read the API's public keys once: without them it would answer valid tokens with 401. After that it keeps them, and goes on answering while the API is down.
 

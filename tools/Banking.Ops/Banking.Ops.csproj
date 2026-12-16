@@ -7,6 +7,14 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\BuildingBlocks\Banking.Messaging\Banking.Messaging.csproj" />
+
+    <!-- For database migrate: each module's tables and their migrations. -->
+    <ProjectReference Include="..\..\src\BuildingBlocks\Banking.Web\Banking.Web.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Audit\Banking.Modules.Audit.Infrastructure\Banking.Modules.Audit.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Identity\Banking.Modules.Identity.Infrastructure\Banking.Modules.Identity.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Ledger\Banking.Modules.Ledger.Infrastructure\Banking.Modules.Ledger.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Notifications\Banking.Modules.Notifications.Infrastructure\Banking.Modules.Notifications.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Transfers\Banking.Modules.Transfers.Infrastructure\Banking.Modules.Transfers.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

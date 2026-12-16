@@ -14,26 +14,58 @@ namespace Banking.Modules.Identity.Infrastructure.Users;
 /// Creates the teller named in the configuration, because registration never grants that role. An existing user is
 /// never promoted: anyone can register an address as a customer, and whoever registers the teller's address first must
 /// not be handed the counter.
+/// <para>
+/// The first attempt is made before the application takes requests. If the database cannot be reached then, the
+/// application starts all the same and the teller is created once it can: without the database nothing works, but
+/// stopping would turn a short outage into a crash loop (readiness already keeps requests away). A mistake in the
+/// settings, such as a password the policy refuses, still stops it.
+/// </para>
 /// </summary>
 internal sealed partial class TellerSeeder(
     IServiceScopeFactory scopes,
     IOptions<SeedTellerOptions> options,
-    ILogger<TellerSeeder> logger) : IHostedService
+    TimeProvider time,
+    ILogger<TellerSeeder> logger) : BackgroundService
 {
-    public async Task StartAsync(CancellationToken cancellationToken)
+    public override async Task StartAsync(CancellationToken cancellationToken)
     {
-        if (!options.Value.IsConfigured)
+        if (options.Value.IsConfigured && !await TrySeedAsync(cancellationToken))
         {
-            return;
-        }
-
-        if (!await ExistsAsync())
-        {
-            await CreateAsync(cancellationToken);
+            await base.StartAsync(cancellationToken);
         }
     }
 
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        do
+        {
+            await Task.Delay(options.Value.RetryDelay, time, stoppingToken);
+        }
+        while (!await TrySeedAsync(stoppingToken));
+    }
+
+    /// <returns>False if the database could not be reached.</returns>
+    private async Task<bool> TrySeedAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ExistsAsync())
+            {
+                await CreateAsync(cancellationToken);
+            }
+
+            return true;
+        }
+        catch (Exception exception) when (IsUnreachable(exception))
+        {
+            LogUnreachable(options.Value.RetryDelay, exception);
+            return false;
+        }
+    }
+
+    /// <summary>EF Core wraps what Npgsql throws. Npgsql knows what may pass by itself: no connection, a server still starting.</summary>
+    private static bool IsUnreachable(Exception? exception) =>
+        exception is not null && (exception is NpgsqlException { IsTransient: true } || IsUnreachable(exception.InnerException));
 
     private async Task<bool> ExistsAsync()
     {
@@ -87,6 +119,9 @@ internal sealed partial class TellerSeeder(
                 $"The teller in {SeedTellerOptions.SectionName} could not be created: {string.Join(" ", result.Errors.Select(error => error.Description))}");
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The configured teller could not be created: the database cannot be reached. Trying again in {Delay}.")]
+    private partial void LogUnreachable(TimeSpan delay, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Created the configured teller, user {UserId}.")]
     private partial void LogCreated(Guid userId);

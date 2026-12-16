@@ -1,0 +1,193 @@
+# The whole bank in containers, as it would run outside a developer's machine: Production settings, passwords from
+# deploy/.env, least rights, and one open door. Beside the docker-compose.yml of local development, not on top of it: it
+# has volumes and ports of its own, so both can run. See docs/deployment.md.
+#
+#   pwsh deploy/new-env.ps1                                    once: makes deploy/.env
+#   docker compose -f deploy/compose.yml up -d --build --wait
+#   pwsh deploy/smoke.ps1                                      a customer's first minutes, through the gateway
+name: banking-deploy
+
+x-application: &application
+  restart: unless-stopped
+  # Only what an application needs: no writing outside /tmp, no Linux capability, no way to gain one.
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  # Longer than the 30 seconds an application gives its running requests and messages to finish.
+  stop_grace_period: 35s
+  healthcheck: &alive
+    # Alive, not ready: a container is restarted for this answer, and a restart does not bring a database back.
+    test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/health/live"]
+    interval: 10s
+    timeout: 3s
+    start_period: 30s
+    start_interval: 1s
+
+# In every connection string below: GSS Encryption Mode=Disable. Npgsql would first look for Kerberos, whose library the
+# Alpine images do not have, and write an error about it to the console.
+
+x-telemetry: &telemetry
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://aspire-dashboard:18889
+
+services:
+  # The only door. Plain http, so on this machine alone: in front of it belongs something that ends TLS.
+  gateway:
+    <<: *application
+    build: { context: .., dockerfile: src/Gateway/Banking.Gateway/Dockerfile }
+    image: banking-gateway
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
+    environment:
+      <<: *telemetry
+      AllowedHosts: "localhost;${GATEWAY_HOST:-localhost}"
+      Upstreams__Bank: http://bank:8080/
+      Upstreams__Notifications: http://notifications:8080/
+      Upstreams__AllowHttp: "true"
+    networks:
+      # Not in "data": the one container customers talk to cannot open a connection to a database.
+      front: { ipv4_address: "${GATEWAY_ADDRESS:-172.31.250.10}" }
+    depends_on:
+      bank: { condition: service_healthy }
+      # Its queue exists from its first start on. Before that, nobody would be told about their money.
+      notifications: { condition: service_healthy }
+
+  bank:
+    <<: *application
+    build: { context: .., dockerfile: src/Banking.Api/Dockerfile }
+    image: banking-api
+    environment:
+      <<: *telemetry
+      ConnectionStrings__Banking: Host=postgres;Database=banking;Username=banking_app;Password=${BANKING_APP_PASSWORD:?run deploy/new-env.ps1};GSS Encryption Mode=Disable
+      ConnectionStrings__RabbitMq: amqp://banking:${RABBITMQ_PASSWORD:?}@rabbitmq:5672/
+      ConnectionStrings__Valkey: valkey:6379
+      TrustedProxies__Addresses__0: "${GATEWAY_ADDRESS:-172.31.250.10}"
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?}
+      AuditChain__Key: ${AUDIT_CHAIN_KEY:?}
+      ServiceClients__notifications__SecretHashes__0: ${NOTIFICATIONS_CLIENT_SECRET_HASH:?}
+      SeedTeller__Email: ${TELLER_EMAIL:-}
+      SeedTeller__Password: ${TELLER_PASSWORD:-}
+      MediatR__LicenseKey: ${MEDIATR_LICENSE_KEY:-}
+    networks: [front, data]
+    depends_on: &started
+      migrate-bank: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+      valkey: { condition: service_healthy }
+
+  notifications:
+    <<: *application
+    build: { context: .., dockerfile: src/Services/Notifications/Banking.Notifications.Service/Dockerfile }
+    image: banking-notifications
+    environment:
+      <<: *telemetry
+      ConnectionStrings__Notifications: Host=postgres;Database=banking_notifications;Username=notifications_app;Password=${NOTIFICATIONS_APP_PASSWORD:?};GSS Encryption Mode=Disable
+      ConnectionStrings__RabbitMq: amqp://banking:${RABBITMQ_PASSWORD:?}@rabbitmq:5672/
+      ConnectionStrings__Valkey: valkey:6379
+      TrustedProxies__Addresses__0: "${GATEWAY_ADDRESS:-172.31.250.10}"
+      Jwt__JwksUrl: http://bank:8080/.well-known/jwks.json
+      Jwt__AllowHttpJwks: "true"
+      IdentityClient__BaseUrl: http://bank:8080/
+      IdentityClient__AllowHttp: "true"
+      IdentityClient__ClientSecret: ${NOTIFICATIONS_CLIENT_SECRET:?}
+      # Mailpit delivers nothing. A real mail server needs its host, a user, a password, and Smtp__Security left alone.
+      Smtp__Host: mailpit
+      Smtp__Port: "1025"
+      Smtp__Security: None
+      MediatR__LicenseKey: ${MEDIATR_LICENSE_KEY:-}
+    networks: [front, data]
+    depends_on:
+      <<: *started
+      migrate-notifications: { condition: service_completed_successfully }
+
+  # Run once and end, before the applications start, as the owner of the tables. The applications have no right to
+  # change a table, and do not hold this password.
+  migrate-bank: &migration
+    build: { context: .., dockerfile: tools/Banking.Ops/Dockerfile }
+    image: banking-ops
+    command: [database, migrate, bank]
+    environment:
+      ConnectionStrings__Banking: Host=postgres;Database=banking;Username=banking_owner;Password=${BANKING_OWNER_PASSWORD:?};GSS Encryption Mode=Disable
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  migrate-notifications:
+    <<: *migration
+    command: [database, migrate, notifications]
+    environment:
+      ConnectionStrings__Notifications: Host=postgres;Database=banking_notifications;Username=notifications_owner;Password=${NOTIFICATIONS_OWNER_PASSWORD:?};GSS Encryption Mode=Disable
+
+  # Operator commands, from inside: no port of the broker or the database is open on the host. Not started by "up".
+  #   docker compose -f deploy/compose.yml run --rm ops dead-letters replay notifications
+  ops:
+    <<: *migration
+    profiles: [ops]
+    command: []
+    environment:
+      ConnectionStrings__Banking: Host=postgres;Database=banking;Username=banking_app;Password=${BANKING_APP_PASSWORD:?};GSS Encryption Mode=Disable
+      ConnectionStrings__Notifications: Host=postgres;Database=banking_notifications;Username=notifications_app;Password=${NOTIFICATIONS_APP_PASSWORD:?};GSS Encryption Mode=Disable
+      ConnectionStrings__RabbitMq: amqp://banking:${RABBITMQ_PASSWORD:?}@rabbitmq:5672/
+      RabbitMq__Exchange: banking.events
+
+  # The same servers as in development, without a port on the host.
+  postgres:
+    extends: { file: ../docker-compose.yml, service: postgres }
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      # Read by db/init/04-role-passwords.sh when the volume is new.
+      BANKING_OWNER_PASSWORD: ${BANKING_OWNER_PASSWORD:?}
+      BANKING_APP_PASSWORD: ${BANKING_APP_PASSWORD:?}
+      NOTIFICATIONS_OWNER_PASSWORD: ${NOTIFICATIONS_OWNER_PASSWORD:?}
+      NOTIFICATIONS_APP_PASSWORD: ${NOTIFICATIONS_APP_PASSWORD:?}
+    ports: !reset []
+    networks: [data]
+
+  rabbitmq:
+    extends: { file: ../docker-compose.yml, service: rabbitmq }
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?}
+    ports: !reset []
+    networks: [data]
+
+  valkey:
+    extends: { file: ../docker-compose.yml, service: valkey }
+    restart: unless-stopped
+    ports: !reset []
+    networks: [data]
+
+  # Stand-ins for a mail server and an observability platform. Their pages are open to anybody who reaches them, so they
+  # listen on this machine alone, and neither belongs in production.
+  mailpit:
+    extends: { file: ../docker-compose.yml, service: mailpit }
+    ports: !override
+      - "127.0.0.1:${DEPLOY_MAILPIT_PORT:-8026}:8025"
+    networks: [data, outside]
+
+  aspire-dashboard:
+    extends: { file: ../docker-compose.yml, service: aspire-dashboard }
+    ports: !override
+      - "127.0.0.1:${DEPLOY_DASHBOARD_PORT:-18889}:18888"
+    networks: [front, data, outside]
+
+networks:
+  # The gateway and the services. The range is fixed because the services believe the gateway by its address; change both
+  # together if 172.31.250.0/24 is taken on your network.
+  front:
+    ipam: { config: [{ subnet: "${FRONT_SUBNET:-172.31.250.0/24}" }] }
+
+  # Databases, broker and counters. No way out to the internet, and none in.
+  data:
+    internal: true
+
+  # Only so that the two stand-ins can publish a port: an internal network cannot.
+  outside:
+
+volumes:
+  postgres-data:
+  rabbitmq-data:

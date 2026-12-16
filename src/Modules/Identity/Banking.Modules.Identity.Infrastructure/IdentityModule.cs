@@ -58,7 +58,10 @@ public static class IdentityModule
             .Validate(options => options.SessionLifetime > TimeSpan.Zero, "RefreshToken:SessionLifetime must be positive.")
             .ValidateOnStart();
 
-        services.AddOptions<SeedTellerOptions>().Bind(configuration.GetSection(SeedTellerOptions.SectionName));
+        services.AddOptions<SeedTellerOptions>()
+            .Bind(configuration.GetSection(SeedTellerOptions.SectionName))
+            .Validate(teller => teller.RetryDelay > TimeSpan.Zero, "SeedTeller:RetryDelay must be positive.")
+            .ValidateOnStart();
         services.AddHostedService<TellerSeeder>();
 
         services.AddSingleton<IAccessTokenIssuer, JwtAccessTokenIssuer>();
@@ -72,7 +75,7 @@ public static class IdentityModule
         return services;
     }
 
-    /// <summary>Applies pending migrations. Only tests call this; see <c>LedgerModule.MigrateLedgerDatabaseAsync</c>.</summary>
+    /// <summary>Applies pending migrations. Called by Banking.Ops, never by the application; see <c>LedgerModule.MigrateLedgerDatabaseAsync</c>.</summary>
     public static async Task MigrateIdentityDatabaseAsync(this IServiceProvider services, CancellationToken cancellationToken)
     {
         await using var scope = services.CreateAsyncScope();

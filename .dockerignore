@@ -1,0 +1,20 @@
+# What the images are not built from. Less to send, and nothing in an image that should not be there.
+**/bin/
+**/obj/
+**/TestResults/
+.git/
+.github/
+.vs/
+docs/
+tests/
+db/
+deploy/
+
+# Secrets and tokens.
+**/.env
+**/.env.*
+**/*.http
+
+# A developer's machine: its addresses and passwords. An image runs as Production unless it is told otherwise.
+**/appsettings.Development.json
+**/launchSettings.json

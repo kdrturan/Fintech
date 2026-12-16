@@ -12,7 +12,7 @@ Until phase 6 Notifications ran inside `Banking.Api`, in the `notifications` sch
 
 The commands are for the PostgreSQL of `docker compose`, with its local names. Elsewhere, run the same scripts with `psql` and give the script connection strings of your own. A container that already exists gets the new mounts with `docker compose up -d`.
 
-1. **Create the database and its roles.** Every script is safe to run again. Outside development, give the two new roles real passwords.
+1. **Create the database and its roles.** Every script is safe to run again. Outside development, give the two new roles real passwords: `04-role-passwords.sh` in the same directory sets them from the environment ([deployment.md](deployment.md#replacing-a-secret)), and the applications refuse the local ones.
 
    ```bash
    docker compose exec postgres psql -U banking -d banking -f /docker-entrypoint-initdb.d/01-roles.sql

@@ -10,7 +10,10 @@ namespace Banking.IntegrationTests;
 /// </summary>
 public sealed class RabbitMqFixture : IAsyncLifetime
 {
-    private readonly RabbitMqContainer _container = new RabbitMqBuilder("rabbitmq:4-alpine").Build();
+    private readonly RabbitMqContainer _container = new RabbitMqBuilder("rabbitmq:4-alpine")
+        .WithUsername("banking")
+        .WithPassword(Guid.NewGuid().ToString("N"))
+        .Build();
 
     public string ConnectionString => _container.GetConnectionString();
 

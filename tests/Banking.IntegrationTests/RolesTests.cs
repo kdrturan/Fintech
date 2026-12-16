@@ -3,8 +3,10 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Banking.Modules.Identity.Contracts;
 using Banking.Modules.Identity.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Banking.IntegrationTests;
 
@@ -116,6 +118,44 @@ public sealed class RolesTests(BankingApiFactory api) : IClassFixture<BankingApi
     }
 
     [Fact]
+    public async Task A_teller_configured_while_the_database_is_down_is_created_once_it_is_back()
+    {
+        var email = BankingApiFactory.NewEmail();
+        var database = new NpgsqlConnectionStringBuilder(api.ConnectionString);
+        using var road = new TcpRoad(database.Host!, database.Port);
+        database.Host = "127.0.0.1";
+        database.Port = road.Port;
+        database.Timeout = 2;
+
+        await using var restarted = api.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("SeedTeller:Email", email);
+            builder.UseSetting("SeedTeller:RetryDelay", "00:00:00.2");
+            builder.UseSetting("ConnectionStrings:Banking", database.ConnectionString);
+        });
+        using var client = restarted.CreateClient();
+        (await client.GetAsync("/health/live", Cancellation)).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        road.Open();
+        for (var attempt = 0; attempt < 100 && !await ExistsAsync(email); attempt++)
+        {
+            await Task.Delay(100, Cancellation);
+        }
+
+        (await RolesOfAsync(email)).ShouldBe(["Teller"]);
+    }
+
+    [Fact]
+    public void A_teller_the_password_policy_refuses_still_stops_the_application()
+    {
+        using var restarted = api.WithWebHostBuilder(builder => builder
+            .UseSetting("SeedTeller:Email", BankingApiFactory.NewEmail())
+            .UseSetting("SeedTeller:Password", "short"));
+
+        Should.Throw<InvalidOperationException>(() => restarted.CreateClient()).Message.ShouldContain("SeedTeller");
+    }
+
+    [Fact]
     public async Task Losing_the_role_counts_from_the_next_token()
     {
         var email = BankingApiFactory.NewEmail();
@@ -166,6 +206,12 @@ public sealed class RolesTests(BankingApiFactory api) : IClassFixture<BankingApi
         using var anonymous = api.CreateAnonymousClient();
         using var response = await anonymous.PostAsJsonAsync("/auth/login", new { email, password = BankingApiFactory.Password }, Cancellation);
         return (response.StatusCode, (await response.Content.ReadFromJsonAsync<LoginDto>(Cancellation))!.AccessToken);
+    }
+
+    private async Task<bool> ExistsAsync(string email)
+    {
+        await using var scope = api.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<UserManager<User>>().FindByEmailAsync(email) is not null;
     }
 
     private async Task<IList<string>> RolesOfAsync(string email)

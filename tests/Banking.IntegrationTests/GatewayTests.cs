@@ -136,6 +136,40 @@ public sealed class GatewayTests(GatewayFactory gateway) : IClassFixture<Gateway
     }
 
     [Fact]
+    public async Task Behind_a_load_balancer_that_ends_tls_browsers_are_told_to_stay_on_https()
+    {
+        await using var host = gateway.WithWebHostBuilder(builder =>
+        {
+            ClientAddresses.Install(builder);
+            builder.UseEnvironment(Environments.Production);
+            builder.UseSetting("Upstreams:AllowHttp", "true");
+            builder.UseSetting("TrustedProxies:Addresses:0", "10.1.2.3");
+            builder.UseSetting("HTTPS_PORT", "443");
+        });
+        using var client = host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("http://bank.example"), AllowAutoRedirect = false });
+
+        using var secure = await AskAsync("https", "/nothing");
+        secure.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        secure.Headers.GetValues("Strict-Transport-Security").ShouldHaveSingleItem();
+
+        using var plain = await AskAsync("http", "/nothing");
+        plain.StatusCode.ShouldBe(HttpStatusCode.TemporaryRedirect);
+        plain.Headers.Location.ShouldBe(new Uri("https://bank.example/nothing"));
+
+        // An orchestrator asks over plain http, and a redirect would count as a failure.
+        using var probe = await AskAsync("http", "/health/live");
+        probe.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        async Task<HttpResponseMessage> AskAsync(string scheme, string path)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Add(ClientAddresses.Header, "10.1.2.3");
+            request.Headers.Add("X-Forwarded-Proto", scheme);
+            return await client.SendAsync(request, Cancellation);
+        }
+    }
+
+    [Fact]
     public async Task Each_customers_address_is_counted_by_itself_and_none_can_choose_another()
     {
         await using var bank = Started(gateway.Bank.WithWebHostBuilder(host => Limited(host)));

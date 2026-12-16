@@ -12,5 +12,8 @@ public sealed class SeedTellerOptions
 
     public string Password { get; set; } = string.Empty;
 
+    /// <summary>How long to wait before trying again while the database cannot be reached.</summary>
+    public TimeSpan RetryDelay { get; set; } = TimeSpan.FromSeconds(5);
+
     internal bool IsConfigured => !string.IsNullOrWhiteSpace(Email) && !string.IsNullOrWhiteSpace(Password);
 }

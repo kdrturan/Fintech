@@ -33,3 +33,27 @@ jobs:
       # Integration tests start PostgreSQL through Testcontainers; the hosted runner ships with Docker.
       - name: Test
         run: dotnet test --solution Banking.slnx --configuration Release --no-build
+
+  # The images, and the whole bank made of them, as docs/deployment.md starts it. The tests above run the same code without
+  # containers; this finds what only a container gets wrong: a missing library, a right too few, a wrong address.
+  containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Make secrets for this run
+        shell: pwsh
+        run: ./deploy/new-env.ps1
+
+      - name: Build the images and start the bank
+        run: docker compose -f deploy/compose.yml up -d --build --wait --wait-timeout 300
+
+      - name: Be a customer
+        shell: pwsh
+        run: ./deploy/smoke.ps1
+
+      - name: Logs
+        if: failure()
+        run: docker compose -f deploy/compose.yml logs --no-color

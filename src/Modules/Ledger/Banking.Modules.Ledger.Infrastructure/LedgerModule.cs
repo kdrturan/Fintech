@@ -47,8 +47,8 @@ public static class LedgerModule
     }
 
     /// <summary>
-    /// Applies pending migrations. Only tests call this; development and production run
-    /// <c>dotnet ef database update</c> as an explicit step. See docs/adr/0010.
+    /// Applies pending migrations. Called by <c>Banking.Ops database migrate</c>, as the owner of the tables and as a step
+    /// of its own; the application never calls it. See docs/adr/0010.
     /// </summary>
     public static async Task MigrateLedgerDatabaseAsync(this IServiceProvider services, CancellationToken cancellationToken)
     {

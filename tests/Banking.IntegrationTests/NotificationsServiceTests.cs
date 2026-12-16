@@ -13,9 +13,11 @@ using Banking.Modules.Ledger.Infrastructure.Persistence;
 using Banking.Modules.Notifications.Infrastructure.Persistence;
 using Banking.Web.Cleanup;
 using Banking.Web.Logging;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 
 namespace Banking.IntegrationTests;
@@ -30,6 +32,20 @@ public sealed class NotificationsServiceTests(NotificationsServiceFactory servic
     private readonly BankingApiFactory _bank = service.Bank;
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public void Outside_development_neither_process_starts_with_a_password_from_the_repository()
+    {
+        using var bank = _bank.WithWebHostBuilder(builder => builder
+            .UseEnvironment(Environments.Production)
+            .UseSetting("ConnectionStrings:Banking", "Host=nowhere.invalid;Username=banking_app;Password=banking_app"));
+        Should.Throw<InvalidOperationException>(() => bank.CreateClient()).Message.ShouldContain("ConnectionStrings:Banking");
+
+        using var notifications = service.WithWebHostBuilder(builder => builder
+            .UseEnvironment(Environments.Production)
+            .UseSetting("ConnectionStrings:Notifications", "Host=nowhere.invalid;Username=notifications_app;Password=notifications_app"));
+        Should.Throw<InvalidOperationException>(() => notifications.CreateClient()).Message.ShouldContain("ConnectionStrings:Notifications");
+    }
 
     [Fact]
     public async Task Each_process_answers_for_its_own_endpoints_only()

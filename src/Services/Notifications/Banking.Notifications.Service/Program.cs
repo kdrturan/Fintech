@@ -3,6 +3,7 @@ using Banking.Modules.Notifications.Infrastructure;
 using Banking.Modules.Notifications.Presentation;
 using Banking.Web.Authentication;
 using Banking.Web.Cleanup;
+using Banking.Web.Configuration;
 using Banking.Web.Errors;
 using Banking.Web.Forwarding;
 using Banking.Web.Health;
@@ -13,6 +14,7 @@ using Banking.Web.Telemetry;
 // The Notifications module in a process and a database of its own (6.4). It is fed by the same queue as when it ran in
 // Banking.Api, and knows nothing the bank did not announce, except addresses, which it asks Identity for.
 var builder = WebApplication.CreateBuilder(args);
+builder.RefuseLocalCredentials();
 
 const string ServiceName = "banking-notifications";
 builder.Services.AddBankingLogging(ServiceName);
@@ -59,10 +61,6 @@ app.UseStatusCodePages();
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi().AllowAnonymous();
-}
-else
-{
-    app.UseHttpsRedirection();
 }
 
 app.UseAuthentication();

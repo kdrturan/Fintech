@@ -63,7 +63,7 @@ Known limitations, each recorded in its ADR, and the phase that picks it up:
 | Audit records have no retention period | [0026](adr/0026-audit-log-fed-by-events.md) | later |
 | The audit chain key sits with the application; records removed from the end are seen only in the logs; no key rotation | [0027](adr/0027-audit-hash-chain-with-a-key-outside-the-database.md) | later (KMS, external anchoring) |
 | The audit verification reads the whole chain every hour | [0027](adr/0027-audit-hash-chain-with-a-key-outside-the-database.md) | later |
-| With a teller configured, the application does not start while the database is down | [0028](adr/0028-health-liveness-and-readiness.md) | 6 (deployment) |
+| With a teller configured, the application does not start while the database is down | [0028](adr/0028-health-liveness-and-readiness.md) | closed in 6: it starts, and tries again |
 | A 500 has no `errorCode` | [0028](adr/0028-health-liveness-and-readiness.md) | later |
 | Masking knows e-mail addresses and secret names only; exception texts are not masked | [0029](adr/0029-logs-through-serilog-masked-and-sent-over-otlp.md) | Cards module (PAN mask) |
 | The last batch of logs may be lost when the process exits at once | [0029](adr/0029-logs-through-serilog-masked-and-sent-over-otlp.md) | later |

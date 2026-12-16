@@ -56,11 +56,9 @@ public sealed class HealthTests(BankingApiFactory api) : IClassFixture<BankingAp
     public async Task Without_the_database_the_instance_is_alive_but_not_ready()
     {
         await using var noDatabase = api.WithWebHostBuilder(builder => builder
-            .UseSetting("ConnectionStrings:Banking", NowhereDatabase)
+            .UseSetting("ConnectionStrings:Banking", NowhereDatabase));
 
-            // The teller seeder would need the database to start at all (a known limitation of 5.1).
-            .UseSetting("SeedTeller:Email", string.Empty));
-
+        // A teller is configured, and creating it needs the database: that waits, the application does not.
         var (status, body) = await GetAsync(noDatabase, "/health/ready");
         status.ShouldBe(HttpStatusCode.ServiceUnavailable);
         body.ShouldBe("Unhealthy");
@@ -72,9 +70,7 @@ public sealed class HealthTests(BankingApiFactory api) : IClassFixture<BankingAp
     [Fact]
     public async Task The_answer_tells_nothing_about_what_failed()
     {
-        await using var noDatabase = api.WithWebHostBuilder(builder => builder
-            .UseSetting("ConnectionStrings:Banking", NowhereDatabase)
-            .UseSetting("SeedTeller:Email", string.Empty));
+        await using var noDatabase = api.WithWebHostBuilder(builder => builder.UseSetting("ConnectionStrings:Banking", NowhereDatabase));
 
         // The endpoint is public: no host names, ports or exception messages.
         var (_, body) = await GetAsync(noDatabase, "/health/ready");

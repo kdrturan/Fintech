@@ -14,6 +14,8 @@ public static class OpsCommands
               Gives outbox messages the broker refused back to the relay, all of the module's or one.
           dotnet run --project tools/Banking.Ops -- notifications release [--notification <id>]
               Gives notifications that could not be sent back to the delivery, all of them or one.
+          dotnet run --project tools/Banking.Ops -- database migrate <bank|notifications>
+              Applies the database's pending migrations. Before the new version of the applications starts.
 
         Settings come from the environment, under the names the applications read:
           ConnectionStrings__RabbitMq   for dead-letters, such as amqp://user:password@localhost:5672/
@@ -21,6 +23,7 @@ public static class OpsCommands
           ConnectionStrings__Banking    for outbox, the bank's database
           ConnectionStrings__Notifications
                                         for notifications, the Notifications service's database
+        For database migrate the connection string is the owner's: banking_owner or notifications_owner.
         """;
 
     /// <param name="args">The command line.</param>
@@ -69,6 +72,19 @@ public static class OpsCommands
 
                     var released = await NotificationRelease.ReleaseAsync(database, notificationId, cancellationToken);
                     await output.WriteLineAsync($"{released} notification(s) given back to the delivery.");
+                    return 0;
+                }
+
+            case ["database", "migrate", "bank" or "notifications"]:
+                {
+                    var bank = args[2] == "bank";
+                    if (Missing(setting, output, bank ? "ConnectionStrings__Banking" : "ConnectionStrings__Notifications", out var owner))
+                    {
+                        return 2;
+                    }
+
+                    await (bank ? DatabaseMigration.MigrateBankAsync(owner, cancellationToken) : DatabaseMigration.MigrateNotificationsAsync(owner, cancellationToken));
+                    await output.WriteLineAsync($"The {args[2]} database is up to date.");
                     return 0;
                 }
 
