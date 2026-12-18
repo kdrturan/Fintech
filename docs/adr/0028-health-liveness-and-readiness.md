@@ -46,7 +46,7 @@ Three small follow-ups carried from earlier ADRs were closed in the same step:
 - An orchestrator can tell "restart me" from "do not send me traffic", and a broker or Valkey outage is visible (`Degraded`) without taking the bank down.
 - Monitoring must alert on `Degraded`; the load balancer will not.
 - **Known limitations:**
-  - **With a teller configured, the application does not start while the database is down:** the seeder asks the database at startup and its failure stops the host. In Kubernetes that is a crash loop.
+  - **With a teller configured, the application does not start while the database is down:** the seeder asks the database at startup and its failure stops the host. In Kubernetes that is a crash loop. *Closed in phase 6:* it starts and tries again every 5 seconds; a teller password that breaks the rules still stops it ([ADR 0044](0044-containers-from-our-own-dockerfiles.md)).
   - A load balancer whose timeout is shorter than the checks' own wins.
   - Sessions still end only through their own refresh token: no "sign out everywhere", nothing ends them when the password changes.
   - A 500 still has no `errorCode`.

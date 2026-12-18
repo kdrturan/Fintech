@@ -1,6 +1,6 @@
 # 0025. Notifications: a module that learns everything from events
 
-- **Status:** Accepted
+- **Status:** Accepted. Amended by [ADR 0039](0039-e-mails-sent-after-the-commit.md): e-mails are sent after the commit, by a delivery worker. Amended by [ADR 0042](0042-notifications-as-a-service-of-its-own.md): the module runs as a service of its own.
 - **Date:** 2026-12-01
 
 ## Context
@@ -45,7 +45,7 @@ Notifications is also the module that phase 6 moves into a service of its own. I
 - A transfer's outcome no longer depends on whether a customer can be notified. A failing Notifications module leaves its messages in its dead letter queue and holds up nobody else.
 - The module can leave the process in phase 6 without changing its code: its only inputs are events from the broker and its own database.
 - **Known limitations:**
-  - **The notification is sent before the commit.** If the commit fails, the message comes back and the customer may be told twice, never not at all. With a real provider the sending will move after the commit, into a job that reads the stored rows.
-  - **Nothing is really sent yet** (no SMS, no e-mail, no push).
+  - **The notification is sent before the commit.** If the commit fails, the message comes back and the customer may be told twice, never not at all. With a real provider the sending will move after the commit, into a job that reads the stored rows. *Closed in phase 6:* exactly that ([ADR 0039](0039-e-mails-sent-after-the-commit.md)).
+  - **Nothing is really sent yet** (no SMS, no e-mail, no push). *Closed in phase 6* for e-mail, sent over SMTP to the address Identity gives ([ADR 0039](0039-e-mails-sent-after-the-commit.md), [ADR 0040](0040-the-address-is-asked-for-when-sending.md)). SMS and push are still not sent.
   - **A notification in the dead letter queue is not told** until someone sends the message back ([ADR 0023](0023-rabbitmq-topology-and-idempotent-consumers.md)).
   - Reading a notification does not mark it read; there is no unread count.

@@ -49,5 +49,5 @@ Reconciliation is banking's oldest control: do two sources give the same number?
 - **Known limitations:**
   - **A long transaction holds back VACUUM** for its duration. On a large ledger the run belongs on a read replica.
   - The number of differences recorded has no limit; a systematic bug could write thousands. The alarm fires at the first.
-  - **Nothing says the job did not run.** Only the missing information log shows it. A "time since the last run" metric would.
+  - **Nothing says the job did not run.** Only the missing information log shows it. A "time since the last run" metric would. *Closed in phase 6:* `banking.reconciliation.last_run_timestamp`, and an alarm after 26 hours ([ADR 0046](0046-alarms-in-prometheus-tested-like-code.md)).
   - A missed day is not run afterwards.

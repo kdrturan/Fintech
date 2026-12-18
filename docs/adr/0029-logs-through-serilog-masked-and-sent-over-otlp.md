@@ -1,6 +1,6 @@
 # 0029. Logs: Serilog under ILogger, masked before they leave, sent over OTLP
 
-- **Status:** Accepted
+- **Status:** Accepted. Since [ADR 0045](0045-a-collector-between-the-processes-and-what-reads-them.md) the processes send to an OpenTelemetry Collector, which passes everything on to the dashboard.
 - **Date:** 2026-12-02
 
 ## Context

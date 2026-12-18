@@ -55,8 +55,8 @@ ASP.NET Core's rate limiter keeps its counters in the process's memory. With thr
 - One more container, in `docker compose` and in the tests. Valkey writes nothing to disk; its counters may be lost on restart.
 - **Known limitations:**
   - **An address is a weak signal.** Mobile operators put thousands of users behind one address (CGNAT), and attackers change theirs through proxies. There is no device recognition, CAPTCHA or second factor.
-  - **Behind a proxy every caller shares the proxy's address.** Forwarded headers must then be accepted from that proxy alone (`KnownProxies`); accepting them from anyone lets a caller choose its address.
+  - **Behind a proxy every caller shares the proxy's address.** Forwarded headers must then be accepted from that proxy alone (`KnownProxies`); accepting them from anyone lets a caller choose its address. *Closed in phase 6:* the gateway passes the caller's address on, and the services believe it only from `TrustedProxies` ([ADR 0043](0043-one-gateway-in-front.md)).
   - **A hash is a pseudonym, not anonymity.** All IPv4 addresses can be hashed in an afternoon. The protection is that keys live one window, and Valkey is closed to the outside and keeps nothing on disk.
-  - **One Valkey server:** when it is down, nobody signs in, on purpose. Production needs Sentinel or a managed service.
+  - **One Valkey server:** when it is down, nobody signs in, on purpose. Production needs Sentinel or a managed service. Phase 6 describes Sentinel in [deployment.md](../deployment.md) and does not run it.
   - **Answer timing still tells which e-mails exist** ([ADR 0017](0017-identity-with-aspnet-core-identity-and-own-jwts.md)).
   - Limits are fixed numbers; there is no limit per customer or per segment.

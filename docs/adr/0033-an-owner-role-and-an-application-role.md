@@ -48,6 +48,6 @@ Least privilege: each part gets what its job needs. The API's job is reading and
 - The reconciliation tables use the same pattern as the audit records ([ADR 0036](0036-daily-ledger-reconciliation.md)).
 - Setting up a database needs one more step, and a volume from before this change needs `docker compose down -v`, or the scripts run by hand and the tables handed over.
 - **Known limitations:**
-  - **Modules can read each other's tables.** There is one application role; the architecture tests guard the boundary.
-  - **Passwords are local defaults.** In production they come from a secret store, or better, short-lived credentials (Vault's database secrets, cloud IAM sign-in).
+  - **Modules can read each other's tables.** There is one application role; the architecture tests guard the boundary. *Closed in phase 6 for Notifications,* which has a database and roles of its own ([ADR 0042](0042-notifications-as-a-service-of-its-own.md)). The modules left in the monolith still share one role.
+  - **Passwords are local defaults.** In production they come from a secret store, or better, short-lived credentials (Vault's database secrets, cloud IAM sign-in). *Closed in phase 6:* outside Development the applications refuse them, and deployment reads every password from outside the repository ([ADR 0044](0044-containers-from-our-own-dockerfiles.md)). A secret store is still to come.
   - The migrations history tables are open to the application by the default privileges. It never writes there; a `REVOKE` would close it.

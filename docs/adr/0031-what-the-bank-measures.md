@@ -49,4 +49,4 @@ ASP.NET Core, Npgsql and the runtime already measure request durations, connecti
   - Counting the recovery job's transfer before its commit is not caught by a test; the rule is kept by a comment.
   - With the relay switched off the outbox age has no value, so "no data" needs an alarm of its own.
   - A relay that last saw nothing waiting and then stops completely reports an age of 0.
-  - No alert rules are written: they belong to the monitoring system, and the Aspire Dashboard has none.
+  - No alert rules are written: they belong to the monitoring system, and the Aspire Dashboard has none. *Closed in phase 6:* 19 rules in Prometheus, each tested ([ADR 0046](0046-alarms-in-prometheus-tested-like-code.md)).

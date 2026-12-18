@@ -54,7 +54,7 @@ Over HTTP, ASP.NET Core continues a trace from the `traceparent` header. Here tw
 - One trace shows a request, the publishing a second later and every consumer's work, with their SQL. A log line leads to it through the trace id.
 - The outbox rows of three modules have one more column.
 - **Known limitations:**
-  - **A `traceparent` from the internet is trusted,** as ASP.NET Core does by default. A caller can choose its trace id or switch recording off. In production a gateway would start a new trace and link the outside one.
+  - **A `traceparent` from the internet is trusted,** as ASP.NET Core does by default. A caller can choose its trace id or switch recording off. In production a gateway would start a new trace and link the outside one. *Closed in phase 6:* the gateway drops it and starts its own; the outside one is not linked ([ADR 0043](0043-one-gateway-in-front.md)).
   - Only `traceparent` is carried; `tracestate` and baggage are not.
   - Span names and tags are close to OpenTelemetry's messaging conventions, which are still in development, but not identical to them.
   - Flushing on shutdown was not measured for the SDK.

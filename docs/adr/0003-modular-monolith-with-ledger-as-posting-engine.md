@@ -1,6 +1,6 @@
 # 0003. Modular monolith with the Ledger as a posting engine
 
-- **Status:** Accepted
+- **Status:** Accepted. Amended by [ADR 0042](0042-notifications-as-a-service-of-its-own.md): Notifications runs as a service of its own, with a database of its own.
 - **Date:** 2026-10-12
 
 ## Context
@@ -48,7 +48,7 @@ If the process crashes between steps 2 and 3, the money has moved but the transf
 
 ## Alternatives considered
 
-- **Microservices from day one:** turns local transactions into distributed ones and adds network failure modes, service discovery and deployment overhead before the domain is understood. One module (Notifications) will be extracted later to demonstrate the path.
+- **Microservices from day one:** turns local transactions into distributed ones and adds network failure modes, service discovery and deployment overhead before the domain is understood. One module (Notifications) will be extracted later to demonstrate the path. *Done in phase 6* ([ADR 0042](0042-notifications-as-a-service-of-its-own.md)).
 - **Account, Ledger and Transfer as three separate modules:** a transfer would change balances and ledger entries in different transactions. A crash midway loses or duplicates money unless a saga with compensating actions is built, which means distributed-system complexity inside a single database. Keeping them in one transaction instead would silently break the module boundary.
 - **One module containing Account, Ledger and Transfer:** simplest, and fully atomic. Rejected because Payments must also move money; the posting logic would either be duplicated or Payments would reach into Transfers. Workflow concerns (limits, approvals, scheduling) would also mix with ledger invariants.
 
