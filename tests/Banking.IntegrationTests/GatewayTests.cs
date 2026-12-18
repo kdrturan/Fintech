@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Yarp.ReverseProxy.Configuration;
+using static Banking.IntegrationTests.Network;
 
 namespace Banking.IntegrationTests;
 
@@ -361,14 +362,6 @@ public sealed class GatewayTests(GatewayFactory gateway) : IClassFixture<Gateway
         failure.Message.ShouldContain(key.Split(':')[1]);
     }
 
-    private static WebApplicationFactory<T> Started<T>(WebApplicationFactory<T> host)
-        where T : class
-    {
-        host.UseKestrel(0);
-        host.StartServer();
-        return host;
-    }
-
     /// <summary>Two sign-ins an address, counted from zero.</summary>
     private static void Limited(IWebHostBuilder host) => host
         .UseSetting("RateLimits:Enabled", "true")
@@ -393,14 +386,6 @@ public sealed class GatewayTests(GatewayFactory gateway) : IClassFixture<Gateway
 
         using var response = await client.SendAsync(request, Cancellation);
         return response.StatusCode;
-    }
-
-    /// <summary>An address nobody listens on.</summary>
-    private static string Unused()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/";
     }
 
     private static async Task<int> PostForTokenAsync(Uri address, string target)
