@@ -8,7 +8,7 @@ A digital banking and wallet backend built with .NET 10, PostgreSQL and RabbitMQ
 
 ## Architecture
 
-A **modular monolith** and one service taken out of it. The monolith is one deployable application whose modules are isolated as if they were services: each has its own PostgreSQL schema and talks to other modules only through a `Contracts` project. That is what let **Notifications** leave in phase 6: it already learned everything from events, so only its host and its database changed.
+A **modular monolith** and one service taken out of it. The monolith is one deployable application whose modules are isolated as if they were services: each has its own PostgreSQL schema and talks to other modules only through a `Contracts` project. That is what let **Notifications** leave in phase 6: it already learned everything from events, so only its host and its database changed. The drawing below is the short version; [docs/architecture.md](docs/architecture.md) has the C4 diagrams and follows a transfer from the request to the e-mail.
 
 ```
    customers
@@ -119,6 +119,7 @@ tests/
 docs/
   adr/                            architecture decision records
   alerts.md                       each alarm: what it means, what to do first
+  architecture.md                 C4 diagrams, a transfer from request to e-mail, the move of Notifications
   deployment.md                   processes, order, secrets, TLS, backup
   move-notifications.md           how a running bank hands Notifications over to the service
   roadmap.md
