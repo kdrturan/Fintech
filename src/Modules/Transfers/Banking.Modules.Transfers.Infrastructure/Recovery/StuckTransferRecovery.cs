@@ -60,6 +60,9 @@ public sealed partial class StuckTransferRecovery(
             }
         }
 
+        metrics.WaitingForAPerson(await db.Transfers
+            .FromSql($"SELECT * FROM transfers.transfers WHERE status = {Pending} AND recovery_set_aside_at IS NOT NULL")
+            .CountAsync(cancellationToken));
         return finished;
     }
 

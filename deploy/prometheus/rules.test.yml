@@ -1,0 +1,420 @@
+# What each alarm does over time, checked by promtool against rules.yml:
+#
+#   docker run --rm -v ./deploy/prometheus:/rules -w /rules --entrypoint promtool prom/prometheus:v3.17.0 test rules rules.test.yml
+#
+# "0x4 1x5" is a series: 0 and 4 more zeros, then 1 and 5 more ones, one value per interval; "0+60x10" grows by 60; "_"
+# is no value. An empty exp_alerts means: the alarm must not go off at that moment.
+rule_files:
+  - rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: 'The ledger agrees, then a run finds two differences: at once, and once for two instances'
+    interval: 1m
+    input_series:
+      - series: 'banking_reconciliation_differences{job="banking-api", instance="a"}'
+        values: "0x9 2x10"
+      - series: 'banking_reconciliation_differences{job="banking-api", instance="b"}'
+        values: "0x9 2x10"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: LedgerDoesNotAgree
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: LedgerDoesNotAgree
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "The last reconciliation found 2 difference(s) in the ledger."
+              runbook: docs/alerts.md#ledgerdoesnotagree
+
+  - name: 'The reconciliation of the first night never comes again: quiet for a day and two hours, then an alarm'
+    interval: 5m
+    input_series:
+      - series: 'banking_reconciliation_last_run_timestamp_seconds{job="banking-api", instance="a"}'
+        values: "0x400"
+    alert_rule_test:
+      - eval_time: 25h55m
+        alertname: LedgerNotReconciled
+        exp_alerts: []
+      - eval_time: 26h5m
+        alertname: LedgerNotReconciled
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "The ledger was last reconciled 1d 2h 5m 0s ago."
+              runbook: docs/alerts.md#ledgernotreconciled
+      - eval_time: 26h5m
+        alertname: LedgerNeverReconciled
+        exp_alerts: []
+
+  - name: 'A late run still counts'
+    interval: 5m
+    input_series:
+      - series: 'banking_reconciliation_last_run_timestamp_seconds{job="banking-api", instance="a"}'
+        values: "0x306 91800x100"
+    alert_rule_test:
+      - eval_time: 27h
+        alertname: LedgerNotReconciled
+        exp_alerts: []
+
+  - name: 'Nobody has ever reconciled: not an alarm while the bank is being installed, but not silence either'
+    interval: 5m
+    input_series:
+      - series: 'up{job="rabbitmq"}'
+        values: "1x400"
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: LedgerNeverReconciled
+        exp_alerts: []
+      - eval_time: 3h5m
+        alertname: LedgerNeverReconciled
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "No reconciliation of the ledger is known."
+              runbook: docs/alerts.md#ledgerneverreconciled
+
+  - name: 'A transfer is set aside, and the alarm ends when it was given back'
+    interval: 1m
+    input_series:
+      - series: 'banking_transfers_set_aside{job="banking-api", instance="a"}'
+        values: "0x4 1x4 0x5"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: TransferSetAside
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TransferSetAside
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "1 transfer(s) could not be finished after a crash."
+              runbook: docs/alerts.md#transfersetaside
+      - eval_time: 11m
+        alertname: TransferSetAside
+        exp_alerts: []
+
+  - name: 'One instance has seen the break, the other has not looked again yet'
+    interval: 1m
+    input_series:
+      - series: 'banking_audit_chain_intact{job="banking-api", instance="a"}'
+        values: "1x4 0x5"
+      - series: 'banking_audit_chain_intact{job="banking-api", instance="b"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AuditChainBroken
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: AuditChainBroken
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "The audit log was changed: its hash chain is broken."
+              runbook: docs/alerts.md#auditchainbroken
+
+  - name: 'A verification that fails takes the value away. The next one, an hour later, may still put it back'
+    interval: 5m
+    input_series:
+      - series: 'banking_audit_chain_intact{job="banking-api", instance="a"}'
+        values: "1x10 _x60"
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: AuditChainNotVerified
+        exp_alerts: []
+      - eval_time: 4h30m
+        alertname: AuditChainNotVerified
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Nobody knows whether the audit log is intact: it was not verified for 3 hours."
+              runbook: docs/alerts.md#auditchainnotverified
+      - eval_time: 4h30m
+        alertname: AuditChainBroken
+        exp_alerts: []
+
+  - name: "The outbox of one module stands still; the other's does not"
+    interval: 1m
+    input_series:
+      - series: 'banking_outbox_oldest_waiting_age_seconds{job="banking-api", instance="a", banking_module="ledger"}'
+        values: "0+60x10"
+      - series: 'banking_outbox_oldest_waiting_age_seconds{job="banking-api", instance="a", banking_module="identity"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: EventsNotLeaving
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: EventsNotLeaving
+        exp_alerts:
+          - exp_labels: { severity: warning, banking_module: ledger }
+            exp_annotations:
+              summary: "An event of ledger has waited 6m 0s in the outbox."
+              runbook: docs/alerts.md#eventsnotleaving
+
+  - name: 'The broker refuses an event for good'
+    interval: 1m
+    input_series:
+      - series: 'banking_outbox_set_aside{job="banking-api", instance="a", banking_module="transfers"}'
+        values: "0x4 3x5"
+      - series: 'banking_outbox_set_aside{job="banking-api", instance="a", banking_module="ledger"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: EventSetAside
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: EventSetAside
+        exp_alerts:
+          - exp_labels: { severity: warning, banking_module: transfers }
+            exp_annotations:
+              summary: "The broker refused 3 event(s) of transfers."
+              runbook: docs/alerts.md#eventsetaside
+
+  - name: 'A dead letter waits; a busy queue is not one, and neither is the unrouted queue'
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq", instance="rabbitmq:15692", vhost="/", queue="banking.events.audit"}'
+        values: "500x10"
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq", instance="rabbitmq:15692", vhost="/", queue="banking.events.notifications.dead"}'
+        values: "0x4 1x5"
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq", instance="rabbitmq:15692", vhost="/", queue="banking.events.audit.dead"}'
+        values: "0x10"
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq", instance="rabbitmq:15692", vhost="/", queue="banking.events.unrouted"}'
+        values: "0x4 7x5"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: DeadLettersWaiting
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: EventsNobodyReceived
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: DeadLettersWaiting
+        exp_alerts:
+          - exp_labels: { severity: warning, queue: banking.events.notifications.dead }
+            exp_annotations:
+              summary: "1 message(s) wait in banking.events.notifications.dead."
+              runbook: docs/alerts.md#deadletterswaiting
+      - eval_time: 5m
+        alertname: EventsNobodyReceived
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "7 event(s) had no queue to go to."
+              runbook: docs/alerts.md#eventsnobodyreceived
+
+  - name: 'The mail server is down: a quarter of an hour is patience enough'
+    interval: 1m
+    input_series:
+      - series: 'banking_notifications_oldest_waiting_age_seconds{job="banking-notifications", instance="n"}'
+        values: "0+60x20"
+      - series: 'banking_notifications_set_aside{job="banking-notifications", instance="n"}'
+        values: "0x15 2x5"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: NotificationsNotLeaving
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: NotificationsNotLeaving
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "A customer has waited 16m 0s for an e-mail."
+              runbook: docs/alerts.md#notificationsnotleaving
+      - eval_time: 15m
+        alertname: NotificationSetAside
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: NotificationSetAside
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "2 e-mail(s) could not be sent."
+              runbook: docs/alerts.md#notificationsetaside
+
+  - name: 'The Notifications service dies. Its numbers stay visible for 5 minutes, and a replaced instance is no alarm'
+    interval: 1m
+    input_series:
+      - series: 'target_info{job="banking-gateway", instance="g"}'
+        values: "1x30"
+      - series: 'target_info{job="banking-api", instance="old"}'
+        values: "1x5"
+      - series: 'target_info{job="banking-api", instance="new"}'
+        values: "_x5 1x25"
+      - series: 'target_info{job="banking-notifications", instance="n"}'
+        values: "1x5"
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: ProcessNotReporting
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: ProcessNotReporting
+        exp_alerts:
+          - exp_labels: { severity: critical, job: banking-notifications }
+            exp_annotations:
+              summary: "No instance of banking-notifications reports anything."
+              runbook: docs/alerts.md#processnotreporting
+
+  - name: 'The database goes away: no alarm for a moment, one after two minutes, and none about Valkey'
+    interval: 1m
+    input_series:
+      - series: 'banking_health_healthy{job="banking-api", instance="x", banking_health_check="postgresql"}'
+        values: "1x4 0x10"
+      - series: 'banking_health_healthy{job="banking-api", instance="x", banking_health_check="valkey"}'
+        values: "1x20"
+      - series: 'banking_health_healthy{job="banking-notifications", instance="x", banking_health_check="signing-keys"}'
+        values: "1x4 0 1x10"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: NotReady
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: NotReady
+        exp_alerts:
+          - exp_labels: { severity: critical, job: banking-api, banking_health_check: postgresql }
+            exp_annotations:
+              summary: "banking-api takes no requests: its check postgresql fails."
+              runbook: docs/alerts.md#notready
+      - eval_time: 7m
+        alertname: NobodyCanSignIn
+        exp_alerts: []
+
+  - name: 'Valkey goes away'
+    interval: 1m
+    input_series:
+      - series: 'banking_health_healthy{job="banking-api", instance="x", banking_health_check="valkey"}'
+        values: "1x4 0x10"
+      - series: 'banking_health_healthy{job="banking-api", instance="x", banking_health_check="postgresql"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: NobodyCanSignIn
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: NobodyCanSignIn
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Valkey cannot be reached, so every sign-in is refused."
+              runbook: docs/alerts.md#nobodycansignin
+      - eval_time: 7m
+        alertname: NotReady
+        exp_alerts: []
+
+  - name: 'The broker goes away. Nothing is lost, so it may take longer'
+    interval: 1m
+    input_series:
+      - series: 'banking_health_healthy{job="banking-api", instance="x", banking_health_check="rabbitmq"}'
+        values: "1x4 0x10"
+      - series: 'banking_health_healthy{job="banking-notifications", instance="x", banking_health_check="rabbitmq"}'
+        values: "1x4 0x10"
+      - series: 'up{job="rabbitmq"}'
+        values: "1x4 0x10"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: BrokerUnreachable
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: BrokerUnreachable
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "RabbitMQ cannot be reached. Money moves; nobody is told."
+              runbook: docs/alerts.md#brokerunreachable
+      - eval_time: 9m
+        alertname: BrokerNotMeasured
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: BrokerNotMeasured
+        exp_alerts:
+          - exp_labels: { severity: warning, job: rabbitmq }
+            exp_annotations:
+              summary: "Prometheus cannot read RabbitMQ's queues."
+              runbook: docs/alerts.md#brokernotmeasured
+
+  - name: 'The broker was never in the configuration: no target is as bad as one that does not answer'
+    interval: 1m
+    input_series:
+      - series: 'banking_audit_chain_intact{job="banking-api", instance="a"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: BrokerNotMeasured
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: BrokerNotMeasured
+        exp_alerts:
+          - exp_labels: { severity: warning, job: rabbitmq }
+            exp_annotations:
+              summary: "Prometheus cannot read RabbitMQ's queues."
+              runbook: docs/alerts.md#brokernotmeasured
+
+  - name: 'Requests pass unchecked for a while, against requests that did so once'
+    interval: 1m
+    input_series:
+      - series: 'banking_rate_limit_unchecked_total{job="banking-api", instance="a", banking_rate_limit_policy="general"}'
+        values: "0x4 0+10x20"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: RateLimitsNotChecked
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: RateLimitsNotChecked
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Requests have passed without a rate limit for 5 minutes."
+              runbook: docs/alerts.md#ratelimitsnotchecked
+
+  - name: 'A Valkey restart of a minute is over before anybody has to know'
+    interval: 1m
+    input_series:
+      - series: 'banking_rate_limit_unchecked_total{job="banking-api", instance="a", banking_rate_limit_policy="general"}'
+        values: "0x4 10x20"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: RateLimitsNotChecked
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: RateLimitsNotChecked
+        exp_alerts: []
+
+  - name: 'One request in ten fails. The health checks, all fine, do not hide it; a gateway without errors is left alone'
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="banking-api", instance="x", http_route="/accounts", http_response_status_code="200"}'
+        values: "0+90x20"
+      - series: 'http_server_request_duration_seconds_count{job="banking-api", instance="x", http_route="/accounts", http_response_status_code="500"}'
+        values: "0+10x20"
+      - series: 'http_server_request_duration_seconds_count{job="banking-api", instance="x", http_route="/health/live", http_response_status_code="200"}'
+        values: "0+9000x20"
+      - series: 'http_server_request_duration_seconds_count{job="banking-gateway", instance="x", http_route="{**path}", http_response_status_code="200"}'
+        values: "0+90x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ManyServerErrors
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ManyServerErrors
+        exp_alerts:
+          - exp_labels: { severity: critical, job: banking-api }
+            exp_annotations:
+              summary: "10% of the requests to banking-api fail."
+              runbook: docs/alerts.md#manyservererrors
+
+  - name: "Four in a hundred fail, and customers' own mistakes are not the bank's"
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="banking-api", instance="x", http_route="/accounts", http_response_status_code="200"}'
+        values: "0+46x20"
+      - series: 'http_server_request_duration_seconds_count{job="banking-api", instance="x", http_route="/accounts", http_response_status_code="500"}'
+        values: "0+4x20"
+      - series: 'http_server_request_duration_seconds_count{job="banking-api", instance="x", http_route="/accounts", http_response_status_code="401"}'
+        values: "0+50x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ManyServerErrors
+        exp_alerts: []

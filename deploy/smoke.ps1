@@ -6,6 +6,7 @@ $settings = @{}
 Get-Content (Join-Path $PSScriptRoot '.env') | Where-Object { $_ -match '^([A-Z_]+)=(.+)$' } | ForEach-Object { $settings[$Matches[1]] = $Matches[2] }
 $gateway = "http://localhost:$($settings.GATEWAY_PORT ?? 8080)"
 $mailpit = "http://localhost:$($settings.DEPLOY_MAILPIT_PORT ?? 8026)"
+$prometheus = "http://localhost:$($settings.DEPLOY_PROMETHEUS_PORT ?? 9091)"
 
 function Invoke-Bank([string] $Method, [string] $Path, $Body, [string] $Token) {
     $headers = @{ 'Idempotency-Key' = [guid]::NewGuid().ToString() }
@@ -15,12 +16,12 @@ function Invoke-Bank([string] $Method, [string] $Path, $Body, [string] $Token) {
 }
 
 function Wait-For([string] $What, [scriptblock] $Check) {
-    foreach ($attempt in 1..60) {
+    foreach ($attempt in 1..120) {
         $found = try { & $Check } catch { $null }
         if ($found) { Write-Output "ok  $What"; return }
         Start-Sleep -Seconds 1
     }
-    throw "Waited a minute for: $What"
+    throw "Waited two minutes for: $What"
 }
 
 $email = "smoke-$([guid]::NewGuid().ToString('N'))@example.com"
@@ -39,6 +40,16 @@ Write-Output 'ok  the teller paid 25.50 in, and the balance says so'
 
 Wait-For 'the notification is in the list' { (Invoke-Bank GET '/notifications' $null $customer).items.Count -eq 1 }
 Wait-For 'the e-mail arrived' { (Invoke-RestMethod "$mailpit/api/v1/search?query=to:$email").messages_count -eq 1 }
+
+# The applications send their metrics once a minute. Without them every alarm would be blind (docs/alerts.md).
+Wait-For 'all three processes are measured' {
+    (Invoke-RestMethod "$prometheus/api/v1/query?query=count(count by (job) (target_info))").data.result[0].value[1] -eq '3'
+}
+Wait-For 'the queues are measured, and no critical alarm is on' {
+    $up = (Invoke-RestMethod "$prometheus/api/v1/query?query=up").data.result[0].value[1]
+    $critical = (Invoke-RestMethod "$prometheus/api/v1/alerts").data.alerts | Where-Object { $_.state -eq 'firing' -and $_.labels.severity -eq 'critical' }
+    $up -eq '1' -and -not $critical
+}
 
 foreach ($path in '/internal/oauth/token', '/.well-known/jwks.json', '/health/ready/x') {
     $answer = Invoke-WebRequest "$gateway$path" -SkipHttpErrorCheck

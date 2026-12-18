@@ -1,0 +1,177 @@
+# When a person has to look. Each alarm has a section in docs/alerts.md: what it means, and what to do first.
+#
+#   critical   now, also at night: money or the audit log is in doubt, or customers cannot use the bank
+#   warning    today: something waits and nothing is lost yet
+#
+# Tested by rules.test.yml (promtool, in CI). AlertRulesTests compares the names used here with the metrics the
+# applications really have: a renamed metric would otherwise leave an alarm that can never go off.
+#
+# "No value" is an alarm of its own. A process that died, or a check that could not run, shows no bad number: it shows none.
+# max and min: every instance reports what is in the same database, and one alarm is enough.
+groups:
+  - name: money
+    rules:
+      - alert: LedgerDoesNotAgree
+        expr: max(banking_reconciliation_differences) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "The last reconciliation found {{ $value }} difference(s) in the ledger."
+          runbook: docs/alerts.md#ledgerdoesnotagree
+
+      # Due every night at 02:00. 26 hours: a day, and two hours in which a late run still counts.
+      - alert: LedgerNotReconciled
+        expr: time() - max(banking_reconciliation_last_run_timestamp_seconds) > 26 * 3600
+        labels: { severity: warning }
+        annotations:
+          summary: "The ledger was last reconciled {{ $value | humanizeDuration }} ago."
+          runbook: docs/alerts.md#ledgernotreconciled
+
+      - alert: LedgerNeverReconciled
+        expr: absent(banking_reconciliation_last_run_timestamp_seconds)
+        for: 3h
+        labels: { severity: warning }
+        annotations:
+          summary: "No reconciliation of the ledger is known."
+          runbook: docs/alerts.md#ledgerneverreconciled
+
+      - alert: TransferSetAside
+        expr: max(banking_transfers_set_aside) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value }} transfer(s) could not be finished after a crash."
+          runbook: docs/alerts.md#transfersetaside
+
+  - name: audit
+    rules:
+      - alert: AuditChainBroken
+        expr: min(banking_audit_chain_intact) == 0
+        labels: { severity: critical }
+        annotations:
+          summary: "The audit log was changed: its hash chain is broken."
+          runbook: docs/alerts.md#auditchainbroken
+
+      # Verified every hour; a verification that cannot finish takes the value away.
+      - alert: AuditChainNotVerified
+        expr: absent(banking_audit_chain_intact)
+        for: 3h
+        labels: { severity: warning }
+        annotations:
+          summary: "Nobody knows whether the audit log is intact: it was not verified for 3 hours."
+          runbook: docs/alerts.md#auditchainnotverified
+
+  - name: messages
+    rules:
+      # No "for": the age is already how long it has lasted.
+      - alert: EventsNotLeaving
+        expr: max by (banking_module) (banking_outbox_oldest_waiting_age_seconds) > 300
+        labels: { severity: warning }
+        annotations:
+          summary: "An event of {{ $labels.banking_module }} has waited {{ $value | humanizeDuration }} in the outbox."
+          runbook: docs/alerts.md#eventsnotleaving
+
+      - alert: EventSetAside
+        expr: max by (banking_module) (banking_outbox_set_aside) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "The broker refused {{ $value }} event(s) of {{ $labels.banking_module }}."
+          runbook: docs/alerts.md#eventsetaside
+
+      # From the broker, not from banking_consumer_dead_lettered_total: the counter says how many ever came, the queue how
+      # many still wait, and the alarm ends when an operator has sent them back.
+      - alert: DeadLettersWaiting
+        expr: max by (queue) (rabbitmq_detailed_queue_messages_ready{queue=~"banking[.]events[.].+[.]dead"}) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} message(s) wait in {{ $labels.queue }}."
+          runbook: docs/alerts.md#deadletterswaiting
+
+      - alert: EventsNobodyReceived
+        expr: max(rabbitmq_detailed_queue_messages_ready{queue="banking.events.unrouted"}) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} event(s) had no queue to go to."
+          runbook: docs/alerts.md#eventsnobodyreceived
+
+      # Longer than for events: a mail server may be busy, and sends again by itself.
+      - alert: NotificationsNotLeaving
+        expr: max(banking_notifications_oldest_waiting_age_seconds) > 900
+        labels: { severity: warning }
+        annotations:
+          summary: "A customer has waited {{ $value | humanizeDuration }} for an e-mail."
+          runbook: docs/alerts.md#notificationsnotleaving
+
+      - alert: NotificationSetAside
+        expr: max(banking_notifications_set_aside) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} e-mail(s) could not be sent."
+          runbook: docs/alerts.md#notificationsetaside
+
+  - name: platform
+    rules:
+      # Metrics arrive every minute and stay visible for 5 more, so this goes off about 7 minutes after the last instance
+      # of a process died. It also goes off when the telemetry itself is broken: then no other alarm here can be believed.
+      - alert: ProcessNotReporting
+        expr: >-
+          absent(target_info{job="banking-gateway"})
+          or absent(target_info{job="banking-api"})
+          or absent(target_info{job="banking-notifications"})
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "No instance of {{ $labels.job }} reports anything."
+          runbook: docs/alerts.md#processnotreporting
+
+      # What /health/ready answers 503 for.
+      - alert: NotReady
+        expr: min by (job, banking_health_check) (banking_health_healthy{banking_health_check=~"postgresql|signing-keys"}) == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} takes no requests: its check {{ $labels.banking_health_check }} fails."
+          runbook: docs/alerts.md#notready
+
+      # Only "degraded" for a load balancer, but without Valkey no sign-in is let through (ADR 0032).
+      - alert: NobodyCanSignIn
+        expr: min(banking_health_healthy{banking_health_check="valkey"}) == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Valkey cannot be reached, so every sign-in is refused."
+          runbook: docs/alerts.md#nobodycansignin
+
+      - alert: BrokerUnreachable
+        expr: min(banking_health_healthy{banking_health_check="rabbitmq"}) == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "RabbitMQ cannot be reached. Money moves; nobody is told."
+          runbook: docs/alerts.md#brokerunreachable
+
+      - alert: RateLimitsNotChecked
+        expr: sum(increase(banking_rate_limit_unchecked_total[5m])) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Requests have passed without a rate limit for 5 minutes."
+          runbook: docs/alerts.md#ratelimitsnotchecked
+
+      # Without the broker's own numbers, DeadLettersWaiting and EventsNobodyReceived see nothing.
+      - alert: BrokerNotMeasured
+        expr: up{job="rabbitmq"} == 0 or absent(up{job="rabbitmq"})
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Prometheus cannot read RabbitMQ's queues."
+          runbook: docs/alerts.md#brokernotmeasured
+
+      # Health checks are left out: they come every few seconds and would water the share down.
+      - alert: ManyServerErrors
+        expr: >-
+          sum by (job) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5..", http_route!~"/health.*"}[5m]))
+          / sum by (job) (rate(http_server_request_duration_seconds_count{http_route!~"/health.*"}[5m])) > 0.05
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the requests to {{ $labels.job }} fail."
+          runbook: docs/alerts.md#manyservererrors

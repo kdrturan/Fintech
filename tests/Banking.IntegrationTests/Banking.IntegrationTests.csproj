@@ -21,5 +21,6 @@
   <ItemGroup>
     <!-- The same role scripts as docker compose: the tests set the database up the way the bank is set up. -->
     <None Include="..\..\db\**\*.sql;..\..\db\**\*.sh" LinkBase="db" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\deploy\prometheus\rules.yml;..\..\docs\alerts.md" LinkBase="alerts" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

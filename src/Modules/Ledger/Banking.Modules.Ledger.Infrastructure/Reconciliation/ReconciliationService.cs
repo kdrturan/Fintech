@@ -39,7 +39,7 @@ internal sealed partial class ReconciliationService(
                     Report(run);
                 }
 
-                metrics.Latest(await reconciliation.LatestDifferencesAsync(stoppingToken));
+                metrics.Latest(await reconciliation.LatestAsync(stoppingToken));
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {

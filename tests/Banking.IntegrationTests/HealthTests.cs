@@ -1,5 +1,10 @@
 using System.Net;
+using Banking.Web.Health;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace Banking.IntegrationTests;
 
@@ -50,6 +55,24 @@ public sealed class HealthTests(BankingApiFactory api) : IClassFixture<BankingAp
         var (status, body) = await GetAsync(noValkey, "/health/ready");
         status.ShouldBe(HttpStatusCode.OK);
         body.ShouldBe("Degraded");
+    }
+
+    [Fact]
+    public async Task What_an_instance_cannot_reach_is_a_metric_by_name()
+    {
+        await using var noBroker = api.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:RabbitMq", NowhereBroker);
+            builder.ConfigureTestServices(services => services.Configure<HealthCheckPublisherOptions>(options => options.Delay = TimeSpan.Zero));
+        });
+        using var healthy = Meters.Collect<int>(noBroker.Services, HealthMetrics.MeterName, HealthMetrics.Healthy);
+
+        // Degraded, not unhealthy, and still 0: nobody reaches the broker.
+        (await Meters.ObserveAsync(healthy, _ => true, Of("rabbitmq"))).ShouldBe(0);
+        (await Meters.ObserveAsync(healthy, _ => true, Of("postgresql"))).ShouldBe(1);
+        (await Meters.ObserveAsync(healthy, _ => true, Of("valkey"))).ShouldBe(1);
+
+        static Func<IReadOnlyDictionary<string, object?>, bool> Of(string check) => tags => (string?)tags[HealthMetrics.CheckTag] == check;
     }
 
     [Fact]

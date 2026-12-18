@@ -42,11 +42,14 @@ public sealed class ReconciliationServiceTests(BankingApiFactory api) : IClassFi
         await using var other = Reconciling(otherLogs);
         using var otherDifferences = Meters.Collect<int>(other.Services, ReconciliationMetrics.MeterName, ReconciliationMetrics.Differences);
         (await Meters.ObserveAsync(otherDifferences, count => count > 0)).ShouldBe(2);
+        using var lastRun = Meters.Collect<long>(other.Services, ReconciliationMetrics.MeterName, ReconciliationMetrics.LastRun);
+        var finished = await Meters.ObserveAsync(lastRun, _ => true);
         otherLogs.Events.ShouldNotContain(logEvent => logEvent.Level == LogEventLevel.Fatal);
 
         await using var scope = api.Services.CreateAsyncScope();
         var run = await scope.ServiceProvider.GetRequiredService<LedgerDbContext>().ReconciliationRuns.AsNoTracking().SingleAsync(Cancellation);
         var istanbul = TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul");
+        finished.ShouldBe(run.FinishedAt.ToUnixTimeSeconds());
         run.BusinessDate.ShouldBe(DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(run.StartedAt, istanbul).DateTime));
     }
 

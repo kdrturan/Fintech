@@ -10,7 +10,7 @@ docker compose -f deploy/compose.yml up -d --build --wait
 pwsh deploy/smoke.ps1                                    # registers, pays in, waits for the e-mail
 ```
 
-The gateway answers on `http://localhost:8080`, Mailpit shows the e-mails on `http://localhost:8026`, the Aspire Dashboard logs, traces and metrics on `http://localhost:18889`. The project (`banking-deploy`) has containers, volumes and ports of its own, so local development can run beside it. `docker compose -f deploy/compose.yml down` stops it; `down -v` also deletes its data.
+The gateway answers on `http://localhost:8080`, Mailpit shows the e-mails on `http://localhost:8026`, the Aspire Dashboard logs, traces and metrics on `http://localhost:18889`, and Prometheus the alarms on `http://localhost:9091/alerts`. The project (`banking-deploy`) has containers, volumes and ports of its own, so local development can run beside it. `docker compose -f deploy/compose.yml down` stops it; `down -v` also deletes its data.
 
 `smoke.ps1` registers a customer each time, and an address may register five an hour: the sixth run within an hour is answered with 429.
 
@@ -23,6 +23,8 @@ The gateway answers on `http://localhost:8080`, Mailpit shows the e-mails on `ht
 | Notifications | `banking-notifications` | 8080, inside | gateway | its database, and the API once, for its public keys | any number |
 | Migrations, operator commands | `banking-ops` | none | nobody | PostgreSQL | one run at a time, then it ends |
 | PostgreSQL 18, RabbitMQ 4, Valkey 9 | their own | inside | the API and Notifications | | |
+| OpenTelemetry Collector | its own | 4317, inside | every process, to hand over its logs, traces and metrics | nothing | one |
+| Prometheus | its own | 9090 | operators | nothing | one |
 
 **Only the gateway has a door to the outside**, and it is not in the network of the databases, so whoever breaks into it finds no database to talk to. Each service still checks every token itself.
 
@@ -140,6 +142,12 @@ A nightly dump alone loses up to a day of transfers. A bank with real customers 
 
 **If RabbitMQ loses its data:** events not yet published wait in the outbox and go out when it is back. Events published but not yet handled are gone from the queues. The outbox still has them for 7 days, but there is no command to publish one again yet.
 
+## Alarms
+
+Prometheus evaluates the alarms; what each means and what to do first is in [alerts.md](alerts.md). **It tells nobody yet**: that needs Alertmanager and somebody on call. RabbitMQ measures its own queues, and Prometheus asks it directly.
+
+An application sends its telemetry to the collector and goes on without it: with the collector down nothing in the bank waits, and after about 7 minutes `ProcessNotReporting` says that nobody is watching.
+
 ## Operator commands
 
 ```bash
@@ -156,6 +164,6 @@ Compose on one machine shows how the parts fit. It is not a production setup:
 - **Valkey:** while it is down nobody can sign in, on purpose ([ADR 0032](adr/0032-rate-limits-counted-in-valkey.md)). Use a managed service, or Sentinel: `ConnectionStrings:Valkey` then names the sentinels, `sentinel1:26379,sentinel2:26379,sentinel3:26379,serviceName=banking`. That form is the client library's (StackExchange.Redis) and has not been tried with this bank.
 - **RabbitMQ:** three nodes and quorum queues, or a managed service.
 - **Mailpit delivers nothing.** Set `Smtp:Host`, `Smtp:Port`, `Smtp:From`, `Smtp:UserName` and `Smtp:Password`, and leave `Smtp:Security` alone: the default encrypts.
-- **The Aspire Dashboard is a development tool**: no sign-in, nothing kept. Point `OTEL_EXPORTER_OTLP_ENDPOINT` at a real platform.
+- **The Aspire Dashboard is a development tool**: no sign-in, nothing kept. Give the collector another exporter ([otel-collector.yml](../deploy/otel-collector.yml)); the applications do not change.
 - **Base images move.** The Dockerfiles name `10.0-alpine`, which gets security fixes when the images are built again. Build and deploy regularly, even if no code changed, and pin digests if you need to know exactly what ran.
 - **Set `MediatR:LicenseKey`** ([ADR 0015](adr/0015-use-mediatr.md)).

@@ -71,3 +71,6 @@ public enum DifferenceKind
     /// </summary>
     BooksOutOfBalance,
 }
+
+/// <summary>What the metrics tell about the latest run.</summary>
+public sealed record LatestReconciliation(DateTimeOffset FinishedAt, int Differences);

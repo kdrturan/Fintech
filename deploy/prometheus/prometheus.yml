@@ -1,0 +1,18 @@
+# Keeps the metrics and evaluates the alarms (rules.yml). The bank's own metrics are sent here by the collector, over OTLP
+# (--web.enable-otlp-receiver); service.name becomes the label "job", service.instance.id "instance".
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files:
+  - rules.yml
+
+scrape_configs:
+  # The broker measures its queues itself (the rabbitmq_prometheus plugin, on in the management image). "detailed" gives
+  # each queue its own numbers; the default page only adds all of them up.
+  - job_name: rabbitmq
+    metrics_path: /metrics/detailed
+    params:
+      family: [queue_coarse_metrics]
+    static_configs:
+      - targets: [rabbitmq:15692]

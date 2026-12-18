@@ -32,6 +32,7 @@ public static class HealthEndpoints
                 HealthStatus.Unhealthy,
                 [Ready],
                 TimeSpan.FromSeconds(3));
+        services.AddSingleton<IHealthCheckPublisher, HealthMetrics>();
 
         return services;
     }

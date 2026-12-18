@@ -1,5 +1,6 @@
 using Banking.Modules.Ledger.Contracts;
 using Banking.Modules.Transfers.Domain;
+using Banking.Modules.Transfers.Infrastructure;
 using Banking.Modules.Transfers.Infrastructure.Persistence;
 using Banking.Modules.Transfers.Infrastructure.Recovery;
 using Banking.SharedKernel;
@@ -127,11 +128,16 @@ public sealed class TransferRecoveryTests(BankingApiFactory api) : IClassFixture
         var fine = await SavePendingTransferAsync(ahmet.Id, ayse.Id, 20m, createdAgo: LongAgo);
         var ledger = new BrokenFor(broken.Id.Value);
         await using var host = api.WithWebHostBuilder(builder => builder.ConfigureTestServices(ledger.Install));
+        using var setAside = Meters.Collect<int>(host.Services, TransferMetrics.MeterName, TransferMetrics.SetAside);
+        // Nobody has looked yet, and the metric does not pretend otherwise. Made here: the gauge exists once something asks for it.
+        host.Services.GetRequiredService<TransferMetrics>();
+        await Meters.NoValueAsync(setAside);
 
         // Before 5.8 the whole round rolled back with it: the fine transfer stayed pending as long as the broken one threw.
         (await RunRecoveryAsync(host)).ShouldBe(1);
         (await _client.GetTransferAsync(fine.Id.Value)).Status.ShouldBe("Completed");
         (await RecoveryAsync(broken.Id.Value)).ShouldBe((1, "InvalidOperationException: Simulated broken transfer.", false));
+        (await Meters.ObserveAsync(setAside, _ => true)).ShouldBe(0);
 
         for (var round = 2; round <= 5; round++)
         {
@@ -145,6 +151,9 @@ public sealed class TransferRecoveryTests(BankingApiFactory api) : IClassFixture
         var calls = ledger.Calls;
         await RunRecoveryAsync(host);
         ledger.Calls.ShouldBe(calls);
+
+        // The metric says so until a person gives it back.
+        (await Meters.ObserveAsync(setAside, _ => true)).ShouldBe(1);
     }
 
     private async Task<Transfer> SavePendingTransferAsync(Guid from, Guid to, decimal amount, TimeSpan createdAgo, string? failWith = null)

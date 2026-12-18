@@ -1,0 +1,33 @@
+# The one place every process sends its logs, traces and metrics to. It passes them on, so an application knows a single
+# address and nothing about who reads its telemetry: another reader is a change here, not in three processes.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+exporters:
+  # Everything, to look at.
+  otlp_grpc/dashboard:
+    endpoint: aspire-dashboard:18889
+    tls:
+      insecure: true
+
+  # The metrics once more, for the alarms. Each exporter has a queue of its own: one reader being down does not hold up
+  # the other.
+  otlp_http/prometheus:
+    endpoint: http://prometheus:9090/api/v1/otlp
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      exporters: [otlp_grpc/dashboard]
+    traces:
+      receivers: [otlp]
+      exporters: [otlp_grpc/dashboard]
+    metrics:
+      receivers: [otlp]
+      exporters: [otlp_grpc/dashboard, otlp_http/prometheus]

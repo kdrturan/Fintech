@@ -109,6 +109,8 @@ db/
   move-notifications.sh           copies the notifications schema out of the bank's database, once
 deploy/
   compose.yml                     the whole bank in containers, with Production settings
+  otel-collector.yml              takes everybody's logs, traces and metrics and passes them on
+  prometheus/                     the alarms, and their tests
   new-env.ps1, smoke.ps1          make its secrets; try it as a customer
 tests/
   Banking.UnitTests/              domain rules, no database
@@ -116,6 +118,7 @@ tests/
   Banking.IntegrationTests/       the real API, service and gateway on a real PostgreSQL and RabbitMQ through Testcontainers
 docs/
   adr/                            architecture decision records
+  alerts.md                       each alarm: what it means, what to do first
   deployment.md                   processes, order, secrets, TLS, backup
   move-notifications.md           how a running bank hands Notifications over to the service
   roadmap.md
@@ -127,7 +130,7 @@ Prerequisites: .NET SDK 10.0.203 or later (any 10.0 feature band, see `global.js
 
 ```bash
 dotnet tool restore                 # dotnet-ef, pinned in .config/dotnet-tools.json
-docker compose up -d                # local PostgreSQL 18 on 5432, RabbitMQ 4 on 5672 (management UI on 15672), Valkey on 6379, Mailpit on 1025 (inbox on 8025), Aspire Dashboard on 18888
+docker compose up -d                # local PostgreSQL 18 on 5432, RabbitMQ 4 on 5672 (management UI on 15672), Valkey on 6379, Mailpit on 1025 (inbox on 8025), Aspire Dashboard on 18888, Prometheus on 9090
 dotnet build Banking.slnx
 dotnet test --solution Banking.slnx # integration tests start their own PostgreSQL, RabbitMQ, Valkey and Mailpit containers
 ```
@@ -187,7 +190,7 @@ Only the gateway can be reached, on `http://localhost:8080`. The databases are m
 
 All three answer the same health checks, each for itself: the gateway does not forward them, and is ready as soon as it runs, since one service being down is no reason to close the other. Liveness: `GET /health` or `/health/live` (no dependencies). Readiness: `GET /health/ready` (503 without PostgreSQL; `Degraded` but still 200 without RabbitMQ or Valkey, since most requests do not need them; [ADR 0028](docs/adr/0028-health-liveness-and-readiness.md)). The Notifications service is also not ready until it has read the API's public keys once: without them it would answer valid tokens with 401. After that it keeps them, and goes on answering while the API is down.
 
-Logs go to the console (readable lines in Development, one JSON object per line elsewhere) and, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, over OTLP as well. `dotnet run` sets it to the Aspire Dashboard of `docker compose` (`launchSettings.json`): open `http://localhost:18888` and look under Structured logs. Each request is one event with its route, status, duration, user id and trace id; e-mail addresses are masked and secrets removed before any log leaves the process. Levels are set under `Serilog:MinimumLevel` in `appsettings.json` ([ADR 0029](docs/adr/0029-logs-through-serilog-masked-and-sent-over-otlp.md)).
+Logs go to the console (readable lines in Development, one JSON object per line elsewhere) and, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, over OTLP as well. `dotnet run` sets it to the OpenTelemetry Collector of `docker compose` (`launchSettings.json`), the one address an application knows; the collector passes everything on to the Aspire Dashboard, and the metrics to Prometheus as well. Open `http://localhost:18888` and look under Structured logs. Each request is one event with its route, status, duration, user id and trace id; e-mail addresses are masked and secrets removed before any log leaves the process. Levels are set under `Serilog:MinimumLevel` in `appsettings.json` ([ADR 0029](docs/adr/0029-logs-through-serilog-masked-and-sent-over-otlp.md)).
 
 Traces and metrics go the same way, with the OpenTelemetry SDK, under the same service name (`banking-gateway`, `banking-api` or `banking-notifications`): look under Traces and Metrics. A trace follows an event across the outbox and the broker: the outbox row keeps the request's `traceparent`, the relay publishes as its child and puts its own span into the message's headers, and each consumer continues from there, so `POST /accounts` at the gateway and in the API, the publishing a second later and the Audit consumer's work are one trace. Health probes are not traced, nor are database commands made for no request or message (the relays' polling) ([ADR 0030](docs/adr/0030-traces-across-the-outbox-and-the-broker.md)).
 
@@ -207,8 +210,15 @@ Besides what ASP.NET Core, Npgsql and the runtime measure, the bank has metrics 
 | `banking.rate_limit.rejected` (`banking.rate_limit.policy`, `error.type`) | Requests refused by a rate limit (429), or refused because Valkey could not count them (503) |
 | `banking.rate_limit.unchecked` (`banking.rate_limit.policy`) | Requests let through unchecked while Valkey was down |
 | `banking.reconciliation.differences` | Differences the latest ledger reconciliation found; anything above 0 is an alarm; no value before the first run |
+| `banking.reconciliation.last_run_timestamp` | When that run finished; the count alone looks the same on the day the job stops running |
+| `banking.transfers.set_aside` | Transfers the recovery job gave up on, waiting for a person; anything above 0 is an alarm |
+| `banking.health.healthy` (`banking.health.check`) | 1 if the instance reached PostgreSQL, RabbitMQ, Valkey or the API's keys at its last look, 0 if not |
 
 Tags never carry an account, a user or a message id.
+
+### Alarms
+
+Prometheus evaluates 19 alarms over these metrics and the broker's own queue numbers: `http://localhost:9090/alerts`. [docs/alerts.md](docs/alerts.md) says for each what it means and what to do first. The rules are tested twice: `promtool` checks when each goes off and when not ([rules.test.yml](deploy/prometheus/rules.test.yml)), and `AlertRulesTests` that every metric they name is one the applications have, since a renamed metric would silence its alarm for good. Nobody is told yet; that takes Alertmanager and somebody on call.
 
 ### E-mail
 

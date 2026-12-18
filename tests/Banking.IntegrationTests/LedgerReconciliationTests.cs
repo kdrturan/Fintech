@@ -141,7 +141,7 @@ public sealed class LedgerReconciliationTests(PostgresFixture postgres) : IDispo
 
         (await RunsAsync(ledger)).Select(run => run.BusinessDate).ShouldBe([Today, Today.AddDays(1)], ignoreOrder: true);
         await using var scope = ledger.CreateAsyncScope();
-        (await scope.ServiceProvider.GetRequiredService<LedgerReconciliation>().LatestDifferencesAsync(Cancellation)).ShouldBe(2);
+        (await scope.ServiceProvider.GetRequiredService<LedgerReconciliation>().LatestAsync(Cancellation))!.Differences.ShouldBe(2);
     }
 
     [Fact]

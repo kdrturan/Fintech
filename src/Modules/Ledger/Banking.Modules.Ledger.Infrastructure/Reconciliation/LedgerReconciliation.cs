@@ -61,12 +61,12 @@ public sealed class LedgerReconciliation(LedgerDbContext db, TimeProvider time, 
         }
     }
 
-    /// <summary>How many differences the latest run found; null before the first run.</summary>
-    public async Task<int?> LatestDifferencesAsync(CancellationToken cancellationToken) =>
+    /// <summary>When the latest run finished and how many differences it found; null before the first run.</summary>
+    public async Task<LatestReconciliation?> LatestAsync(CancellationToken cancellationToken) =>
         await db.ReconciliationRuns
             .AsNoTracking()
             .OrderByDescending(run => run.BusinessDate)
-            .Select(run => (int?)run.DifferencesFound)
+            .Select(run => new LatestReconciliation(run.FinishedAt, run.DifferencesFound))
             .FirstOrDefaultAsync(cancellationToken);
 
     private async Task<ReconciliationRun?> ReconcileAsync(DateOnly businessDate, CancellationToken cancellationToken)

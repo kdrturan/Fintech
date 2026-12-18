@@ -68,7 +68,7 @@ Known limitations, each recorded in its ADR, and the phase that picks it up:
 | Masking knows e-mail addresses and secret names only; exception texts are not masked | [0029](adr/0029-logs-through-serilog-masked-and-sent-over-otlp.md) | Cards module (PAN mask) |
 | The last batch of logs may be lost when the process exits at once | [0029](adr/0029-logs-through-serilog-masked-and-sent-over-otlp.md) | later |
 | A `traceparent` from the internet is trusted | [0030](adr/0030-traces-across-the-outbox-and-the-broker.md) | 6 (gateway) |
-| No alert rules, and nothing says the reconciliation did not run | [0031](adr/0031-what-the-bank-measures.md), [0036](adr/0036-daily-ledger-reconciliation.md) | 6 |
+| No alert rules, and nothing says the reconciliation did not run | [0031](adr/0031-what-the-bank-measures.md), [0036](adr/0036-daily-ledger-reconciliation.md) | closed in 6: [alerts.md](alerts.md) |
 | Behind a proxy every caller shares its address until forwarded headers are set up for it; one Valkey server | [0032](adr/0032-rate-limits-counted-in-valkey.md) | 6 (deployment) |
 | Modules can read each other's tables; database passwords are local defaults | [0033](adr/0033-an-owner-role-and-an-application-role.md) | 6 (a role per service, secrets) |
 | The dead letter TTL is a queue argument and cannot be changed in place | [0034](adr/0034-retention-each-module-removes-its-own-rows.md) | later (broker policy) |

@@ -43,6 +43,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Test the alarms
+        run: |
+          docker run --rm -v ./deploy/prometheus:/rules:ro -w /rules --entrypoint promtool prom/prometheus:v3.17.0 check config prometheus.yml
+          docker run --rm -v ./deploy/prometheus:/rules:ro -w /rules --entrypoint promtool prom/prometheus:v3.17.0 test rules rules.test.yml
+
       - name: Make secrets for this run
         shell: pwsh
         run: ./deploy/new-env.ps1
